@@ -1,0 +1,13 @@
+{
+  "name": "pagafacil-pix-balcao",
+  "version": "2.0.0",
+  "description": "PagaFácil & PIX Balcão - Leitor de Boletos e Gerador PIX Offline",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

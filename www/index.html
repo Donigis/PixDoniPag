@@ -1,0 +1,2429 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
+  <title>PagaFácil &amp; PIX Balcão PRO</title>
+
+  <!-- Bibliotecas locais (empacotadas offline no APK) com fallback automático CDN para uso no navegador -->
+  <script src="vendor/tailwindcss.js" onerror="var s=document.createElement('script');s.src='https://cdn.tailwindcss.com';document.head.appendChild(s);"></script>
+  <script>
+    function applyTailwindConfig() {
+      if (window.tailwind) {
+        window.tailwind.config = {
+          darkMode: 'class',
+          theme: {
+            extend: {
+              fontFamily: {
+                sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace']
+              }
+            }
+          }
+        };
+      }
+    }
+    applyTailwindConfig();
+    window.addEventListener('DOMContentLoaded', applyTailwindConfig);
+  </script>
+  <script src="vendor/lucide.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js';document.head.appendChild(s);"></script>
+  <script src="vendor/jsQR.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';document.head.appendChild(s);"></script>
+  <script src="vendor/html5-qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';document.head.appendChild(s);"></script>
+  <script src="vendor/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';document.head.appendChild(s);"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    #crop-canvas {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #live-camera-reader video {
+      border-radius: 1rem !important;
+      object-fit: cover !important;
+      width: 100% !important;
+    }
+    #live-camera-reader__scan_region { background: transparent !important; }
+    #live-camera-reader__dashboard { display: none !important; }
+    #pix-qrcode-box img, #pix-qrcode-box canvas,
+    #kiosk-qr-box img, #kiosk-qr-box canvas {
+      margin: 0 auto;
+      border-radius: 0.75rem;
+      display: block;
+      max-width: 100%;
+      height: auto !important;
+    }
+    .rotate-180-smooth {
+      transform: rotate(180deg);
+    }
+
+    /* Impressão nativa compatível com WebView Android (sem window.open) */
+    #print-area { display: none; }
+    @media print {
+      @page { margin: 0.5cm; }
+      body > *:not(#print-area) { display: none !important; }
+      #print-area {
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        color: #000 !important;
+        background: #fff !important;
+        font-family: Arial, sans-serif;
+        width: 100%;
+        padding: 0;
+        margin: 0;
+      }
+      #print-area.thermal-58 { width: 54mm; margin: 0 auto; }
+      #print-area.thermal-80 { width: 74mm; margin: 0 auto; }
+      #print-area img { image-rendering: pixelated; object-fit: contain; }
+    }
+  </style>
+</head>
+
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors duration-200 selection:bg-emerald-500/20">
+
+  <!-- Área dedicada de impressão nativa -->
+  <div id="print-area" aria-hidden="true"></div>
+
+  <!-- Container oculto para decodificação de arquivo -->
+  <div id="hidden-file-reader" class="hidden" aria-hidden="true"></div>
+
+  <!-- Notificações Toast -->
+  <div id="toast-container" class="fixed top-4 right-4 left-4 sm:left-auto z-[70] flex flex-col gap-2 pointer-events-none max-w-sm sm:w-full ml-auto"></div>
+
+  <!-- Modal de Confirmação Customizado -->
+  <div id="confirm-modal" class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-sm w-full p-6">
+      <div class="flex items-center gap-3 mb-3">
+        <div class="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <h3 id="confirm-modal-title" class="text-lg font-bold text-slate-900 dark:text-white">Confirmar ação</h3>
+      </div>
+      <p id="confirm-modal-message" class="text-sm text-slate-600 dark:text-slate-400 mb-6">Tem certeza que deseja continuar?</p>
+      <div class="flex items-center justify-end gap-2">
+        <button id="confirm-modal-cancel" type="button" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition">Cancelar</button>
+        <button id="confirm-modal-ok" type="button" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 transition shadow-sm">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Tela Cheia "Virar para o Cliente" (Modo Balcão + Wake Lock + 180°) -->
+  <div id="kiosk-modal" class="fixed inset-0 z-50 hidden bg-white text-slate-900 flex-col items-center justify-between p-5 select-none">
+    <div class="w-full max-w-md flex items-center justify-between gap-2">
+      <button id="btn-kiosk-rotate" type="button" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 border border-slate-200">
+        <i data-lucide="refresh-cw" class="w-4 h-4"></i> Virar 180°
+      </button>
+      <span id="kiosk-wakelock-badge" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+        Tela ativa
+      </span>
+      <button id="btn-kiosk-close" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5">
+        <i data-lucide="x" class="w-4 h-4"></i> Fechar
+      </button>
+    </div>
+
+    <div id="kiosk-content" class="flex-1 flex flex-col items-center justify-center text-center transition-transform duration-300 w-full max-w-md py-4">
+      <div class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold uppercase tracking-wider mb-2">
+        Pague com PIX
+      </div>
+      <h2 id="kiosk-store-name" class="text-2xl font-extrabold text-slate-900 tracking-tight">NOME DA LOJA</h2>
+      <p id="kiosk-store-city" class="text-xs font-semibold text-slate-500 mb-4">CIDADE</p>
+
+      <div class="p-4 rounded-3xl bg-white border-2 border-slate-200 shadow-lg">
+        <div id="kiosk-qr-box" class="flex items-center justify-center min-w-[260px] min-h-[260px]"></div>
+      </div>
+
+      <p class="text-xs font-bold uppercase tracking-wider text-slate-400 mt-5">Valor a pagar</p>
+      <p id="kiosk-value" class="text-4xl font-extrabold text-emerald-600 tabular-nums mt-0.5">Valor livre</p>
+      <p id="kiosk-txid" class="text-xs font-mono text-slate-500 mt-1 hidden"></p>
+    </div>
+
+    <p class="text-[11px] text-slate-400 font-medium">Aponte a câmera do app do seu banco para o QR Code</p>
+  </div>
+
+  <!-- Modal Calculadora de Balcão -->
+  <div id="calc-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-xs w-full p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+          <i data-lucide="calculator" class="w-4 h-4 text-emerald-500"></i> Somar Compra
+        </h3>
+        <button id="btn-calc-close" type="button" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-right">
+        <p id="calc-expr" class="text-xs font-mono text-slate-500 min-h-[16px] truncate"></p>
+        <p id="calc-display" class="text-2xl font-extrabold font-mono text-slate-900 dark:text-white tabular-nums">0</p>
+      </div>
+      <div class="grid grid-cols-4 gap-2 text-sm font-bold" id="calc-keys">
+        <button data-k="C" class="py-3 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">C</button>
+        <button data-k="BS" class="py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">⌫</button>
+        <button data-k="/" class="py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-emerald-600">÷</button>
+        <button data-k="*" class="py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-emerald-600">×</button>
+
+        <button data-k="7" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">7</button>
+        <button data-k="8" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">8</button>
+        <button data-k="9" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">9</button>
+        <button data-k="-" class="py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-emerald-600">−</button>
+
+        <button data-k="4" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">4</button>
+        <button data-k="5" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">5</button>
+        <button data-k="6" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">6</button>
+        <button data-k="+" class="py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-emerald-600">+</button>
+
+        <button data-k="1" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">1</button>
+        <button data-k="2" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">2</button>
+        <button data-k="3" class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">3</button>
+        <button data-k="=" class="row-span-2 py-3 rounded-xl bg-emerald-600 text-white">=</button>
+
+        <button data-k="0" class="col-span-2 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">0</button>
+        <button data-k="." class="py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">,</button>
+      </div>
+      <button id="btn-calc-apply" type="button" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">
+        Usar valor no PIX
+      </button>
+    </div>
+  </div>
+
+  <!-- CABEÇALHO PRINCIPAL -->
+  <header class="sticky top-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
+    <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
+          <i data-lucide="wallet" class="w-5 h-5"></i>
+        </div>
+        <div class="truncate">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight leading-none text-slate-900 dark:text-white truncate">
+            PagaFácil <span class="text-emerald-600 dark:text-emerald-400">PIX PRO</span>
+          </h1>
+          <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+            Offline • Balcão &amp; Boletos
+          </p>
+        </div>
+      </div>
+
+      <!-- Navegação Desktop -->
+      <nav class="hidden md:flex items-center bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+        <button data-nav="pix" type="button" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition">
+          <i data-lucide="qr-code" class="w-4 h-4"></i> Cobrar PIX
+        </button>
+        <button data-nav="scanner" type="button" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition">
+          <i data-lucide="scan-barcode" class="w-4 h-4"></i> Ler / Pagar
+        </button>
+        <button data-nav="history" type="button" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition relative">
+          <i data-lucide="clock" class="w-4 h-4"></i> Histórico
+          <span class="pending-badge hidden ml-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-600 text-white">0</span>
+        </button>
+      </nav>
+
+      <!-- Ações Rápidas (Som, Tema) -->
+      <div class="flex items-center gap-1.5">
+        <button id="sound-toggle" type="button" title="Ativar/Desativar Bip Sonoro"
+          class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition border border-slate-200/70 dark:border-slate-700/70">
+          <i data-lucide="volume-2" class="w-4 h-4" id="icon-sound-on"></i>
+          <i data-lucide="volume-x" class="w-4 h-4 hidden text-rose-500" id="icon-sound-off"></i>
+        </button>
+        <button id="theme-toggle" type="button" title="Alternar tema Claro/Escuro"
+          class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition border border-slate-200/70 dark:border-slate-700/70">
+          <i data-lucide="moon" class="w-4 h-4 block dark:hidden"></i>
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block text-amber-400"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 pt-5 pb-28 md:pb-12">
+
+    <!-- =======================================================================
+         ABA 1: COBRAR PIX (Foco Principal no Balcão)
+         ======================================================================= -->
+    <section id="view-pix" class="view-section">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- Coluna Esquerda: Formulário + Perfis + Atalhos -->
+        <div class="lg:col-span-7 space-y-4">
+
+          <!-- Barra de Múltiplos Perfis PIX -->
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <i data-lucide="users" class="w-3.5 h-3.5 text-emerald-500"></i> Chaves / Perfis Salvos
+              </span>
+              <button id="btn-save-profile" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 transition inline-flex items-center gap-1">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Salvar Chave Atual
+              </button>
+            </div>
+            <div id="profiles-bar" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <!-- Cartão Principal do Balcão -->
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <i data-lucide="store" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">Gerador PIX Balcão</h2>
+                  <p class="text-xs text-slate-500 dark:text-slate-400">QR Code oficial EMV + CRC16 validado</p>
+                </div>
+              </div>
+              <button id="btn-open-calc" type="button"
+                class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition inline-flex items-center gap-1.5">
+                <i data-lucide="calculator" class="w-4 h-4 text-emerald-600"></i> Somar
+              </button>
+            </div>
+
+            <!-- Valor + Atalhos Rápidos -->
+            <div class="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 space-y-3">
+              <div class="flex items-center justify-between">
+                <label for="pix-valor" class="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                  Valor da Cobrança (R$)
+                </label>
+                <span class="text-[11px] font-medium text-emerald-700/80 dark:text-emerald-400/80">Vazio = valor livre</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="relative flex-1">
+                  <span class="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">R$</span>
+                  <input id="pix-valor" type="text" inputmode="decimal" placeholder="0,00"
+                    class="w-full pl-12 pr-4 py-3.5 rounded-xl bg-white dark:bg-slate-900 border-2 border-emerald-300 dark:border-emerald-700 text-2xl font-extrabold text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 tabular-nums" />
+                </div>
+                <button id="btn-clear-pix-valor" type="button" title="Zerar valor"
+                  class="px-3.5 py-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 text-slate-600 dark:text-slate-300 text-xs font-bold transition shrink-0">
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+              <!-- Chips de Soma Rápida -->
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-add-val="5" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 5</button>
+                <button type="button" data-add-val="10" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 10</button>
+                <button type="button" data-add-val="20" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 20</button>
+                <button type="button" data-add-val="50" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 50</button>
+                <button type="button" data-add-val="100" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 100</button>
+              </div>
+            </div>
+
+            <!-- Dados da Chave -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div class="space-y-1">
+                <label for="pix-tipo-chave" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Tipo de Chave PIX</label>
+                <select id="pix-tipo-chave" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-medium focus:outline-none focus:border-emerald-500">
+                  <option value="telefone">Telefone (Celular)</option>
+                  <option value="cpf_cnpj">CPF ou CNPJ</option>
+                  <option value="email">E-mail</option>
+                  <option value="aleatoria">Chave Aleatória (EVP)</option>
+                </select>
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <label for="pix-chave" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Sua Chave PIX</label>
+                  <span id="pix-chave-status" class="text-[11px] font-bold"></span>
+                </div>
+                <input id="pix-chave" type="text" placeholder="Ex: 11999999999"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <label for="pix-nome" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Nome da Loja / Titular</label>
+                  <span class="text-[11px] text-slate-400">máx. 25</span>
+                </div>
+                <input id="pix-nome" type="text" maxlength="25" placeholder="Ex: Mercearia Central"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <label for="pix-cidade" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Cidade</label>
+                  <span class="text-[11px] text-slate-400">máx. 15</span>
+                </div>
+                <input id="pix-cidade" type="text" maxlength="15" placeholder="Ex: Maua"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+              </div>
+
+              <div class="sm:col-span-2 space-y-1">
+                <div class="flex items-center justify-between">
+                  <label for="pix-txid" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Identificador / Descrição (opcional)</label>
+                  <span class="text-[11px] text-slate-400">letras e números, máx. 25</span>
+                </div>
+                <input id="pix-txid" type="text" maxlength="25" placeholder="Ex: BALCAO01 ou ENTREGA (vazio = ***)"
+                  class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-mono focus:outline-none focus:border-emerald-500" />
+              </div>
+            </div>
+
+            <!-- Botão Gerar -->
+            <button id="btn-gerar-pix" type="button"
+              class="w-full py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-2">
+              <i data-lucide="qr-code" class="w-5 h-5"></i> Gerar QR Code PIX
+            </button>
+          </div>
+
+          <!-- Atalhos de Cobranças Frequentes (Favoritos) -->
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-500"></i> Cobranças Rápidas (Favoritos)
+              </span>
+              <button id="btn-add-preset" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-200 transition inline-flex items-center gap-1">
+                <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i> Salvar Valor Atual
+              </button>
+            </div>
+            <div id="presets-list" class="flex flex-wrap gap-2"></div>
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Plaquinha Gerada -->
+        <div class="lg:col-span-5 space-y-4">
+          <div id="pix-empty-state" class="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center space-y-3">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center">
+              <i data-lucide="qr-code" class="w-8 h-8"></i>
+            </div>
+            <h3 class="text-base font-bold text-slate-800 dark:text-slate-200">Seu QR Code aparecerá aqui</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Preencha a chave PIX e toque em <strong>Gerar QR Code PIX</strong>.
+            </p>
+          </div>
+
+          <div id="pix-result-panel" class="hidden space-y-4">
+            <!-- Cartão Plaquinha -->
+            <div class="bg-white dark:bg-slate-900 border-2 border-emerald-500/40 rounded-3xl p-5 shadow-md text-center space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold uppercase">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Pague com PIX
+                </span>
+                <button id="btn-open-kiosk" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
+                  <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> Tela Cheia
+                </button>
+              </div>
+
+              <div>
+                <h3 id="pix-plaque-name" class="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">NOME DA LOJA</h3>
+                <p id="pix-plaque-city" class="text-xs font-medium text-slate-500 dark:text-slate-400">CIDADE</p>
+              </div>
+
+              <div class="inline-block p-4 rounded-2xl bg-white border border-slate-200 shadow-inner">
+                <div id="pix-qrcode-box" class="flex justify-center items-center min-w-[230px] min-h-[230px]"></div>
+              </div>
+
+              <div>
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Valor a pagar</p>
+                <p id="pix-plaque-value" class="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">Valor livre</p>
+                <p id="pix-plaque-txid" class="text-[11px] font-mono text-slate-400 mt-0.5 hidden"></p>
+              </div>
+            </div>
+
+            <!-- Copia e Cola + WhatsApp -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">PIX Copia e Cola</span>
+                <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">CRC16 Válido</span>
+              </div>
+              <p id="pix-payload-text" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 break-all max-h-20 overflow-y-auto select-all"></p>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-copy-generated-pix" type="button"
+                  class="py-2.5 px-3 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:opacity-90 text-white text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
+                  <i data-lucide="copy" class="w-4 h-4"></i>
+                  <span id="btn-copy-generated-pix-text">Copiar PIX</span>
+                </button>
+                <button id="btn-whatsapp-pix" type="button"
+                  class="py-2.5 px-3 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
+                  <i data-lucide="message-circle" class="w-4 h-4"></i> WhatsApp
+                </button>
+              </div>
+            </div>
+
+            <!-- Impressão (incluindo Térmica 58/80mm) e Plaquinha PNG -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="space-y-1">
+                <label for="pix-tamanho-impressao" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Formato de Impressão</label>
+                <select id="pix-tamanho-impressao" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-medium focus:outline-none focus:border-emerald-500">
+                  <option value="thermal58">Cupom Térmico 58mm (Balcão)</option>
+                  <option value="thermal80">Cupom Térmico 80mm</option>
+                  <option value="5cm">Plaquinha Pequena (5x5 cm)</option>
+                  <option value="7cm" selected>Padrão Suporte (7x7 cm)</option>
+                  <option value="10cm">Médio Mesa (10x10 cm)</option>
+                  <option value="15cm">Grande Parede (15x15 cm)</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-imprimir-qr" type="button"
+                  class="py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-1.5">
+                  <i data-lucide="printer" class="w-4 h-4 text-emerald-600"></i> Imprimir
+                </button>
+                <button id="btn-compartilhar-qr" type="button"
+                  class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-1.5 shadow-sm">
+                  <i data-lucide="share-2" class="w-4 h-4"></i> Plaquinha PNG
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         ABA 2: LER / PAGAR (Leitor de Boletos e QR Codes PIX)
+         ======================================================================= -->
+    <section id="view-scanner" class="view-section hidden max-w-3xl mx-auto space-y-5">
+      <div class="grid grid-cols-3 gap-2.5">
+        <button id="btn-mode-upload" type="button" class="group flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 transition text-center bg-white dark:bg-slate-900 border-emerald-500 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <i data-lucide="image-plus" class="w-5 h-5"></i>
+          </div>
+          <span class="text-xs sm:text-sm font-bold leading-tight">Foto / Print</span>
+        </button>
+        <button id="btn-mode-paste" type="button" class="group flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 transition text-center bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
+          <div class="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+            <i data-lucide="clipboard-paste" class="w-5 h-5"></i>
+          </div>
+          <span class="text-xs sm:text-sm font-bold leading-tight">Colar Print</span>
+        </button>
+        <button id="btn-mode-camera" type="button" class="group flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 transition text-center bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
+          <div class="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+            <i data-lucide="camera" class="w-5 h-5"></i>
+          </div>
+          <span class="text-xs sm:text-sm font-bold leading-tight">Câmera</span>
+        </button>
+      </div>
+
+      <!-- Painel Upload -->
+      <div id="panel-upload" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+        <div id="dropzone" class="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 rounded-2xl p-6 text-center transition cursor-pointer bg-slate-50/70 dark:bg-slate-950/40">
+          <input id="file-input" type="file" accept="image/*" class="hidden" />
+          <div class="w-12 h-12 mx-auto mb-2.5 rounded-2xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+          </div>
+          <h2 class="text-sm sm:text-base font-bold">Envie o print do boleto, conta ou QR Code PIX</h2>
+          <div class="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+            <button id="btn-trigger-file" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5">
+              <i data-lucide="folder-open" class="w-4 h-4"></i> Escolher Foto
+            </button>
+            <button id="btn-clipboard-read" type="button" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5">
+              <i data-lucide="clipboard-check" class="w-4 h-4"></i> Colar Print
+            </button>
+          </div>
+        </div>
+        <div class="mt-3 flex items-center justify-between text-xs text-slate-500 px-1">
+          <span class="flex items-center gap-1.5"><i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i> 100% offline e privado</span>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700 dark:text-slate-300">
+            <input id="toggle-autoscan" type="checkbox" checked class="w-4 h-4 rounded accent-emerald-600" /> Ler automático
+          </label>
+        </div>
+      </div>
+
+      <!-- Painel Câmera -->
+      <div id="panel-camera" class="hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-bold flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse hidden" id="camera-live-dot"></span>
+            Câmera ao Vivo
+          </h2>
+          <div class="flex items-center gap-2">
+            <button id="btn-switch-camera" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1">
+              <i data-lucide="switch-camera" class="w-4 h-4"></i> Trocar
+            </button>
+            <button id="btn-toggle-camera" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5">
+              <i data-lucide="video" class="w-4 h-4"></i> Iniciar Câmera
+            </button>
+          </div>
+        </div>
+        <div class="relative rounded-2xl overflow-hidden bg-slate-950 min-h-[250px] flex items-center justify-center border border-slate-800">
+          <div id="live-camera-reader" class="w-full"></div>
+          <div id="camera-placeholder" class="text-center p-6 text-slate-400">
+            <i data-lucide="camera-off" class="w-10 h-10 mx-auto mb-2 opacity-60"></i>
+            <p class="text-sm font-medium text-slate-300">Câmera desativada</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Editor de Imagem Otimizado (60fps com cache de filtro) -->
+      <div id="image-editor-card" class="hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold flex items-center gap-2"><i data-lucide="crop" class="w-4 h-4 text-emerald-500"></i> Recorte &amp; Contraste</h2>
+          <button id="btn-close-editor" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+        <div id="editor-hint-banner" class="hidden p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 text-amber-800 dark:text-amber-300 text-xs">
+          Recorte bem próximo ao código de barras/QR, gire 90° ou ative o <strong>Alto Contraste</strong> e toque em <strong>Ler Código</strong>.
+        </div>
+        <div id="canvas-wrapper" class="relative w-full rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center min-h-[200px]">
+          <canvas id="crop-canvas" class="block max-w-full cursor-crosshair"></canvas>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="btn-rotate-left" type="button" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1"><i data-lucide="rotate-ccw" class="w-4 h-4"></i> -90°</button>
+          <button id="btn-rotate-right" type="button" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1"><i data-lucide="rotate-cw" class="w-4 h-4"></i> +90°</button>
+          <button id="btn-toggle-contrast" type="button" aria-pressed="false" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1 border border-transparent"><i data-lucide="contrast" class="w-4 h-4"></i> Alto Contraste</button>
+          <button id="btn-reset-crop" type="button" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1"><i data-lucide="maximize" class="w-4 h-4"></i> Resetar</button>
+        </div>
+        <button id="btn-scan-canvas" type="button" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+          <i data-lucide="scan-search" class="w-5 h-5"></i> <span id="scan-btn-text">Ler Código</span>
+        </button>
+      </div>
+
+      <!-- Resultado da Leitura -->
+      <div id="result-card" class="hidden bg-white dark:bg-slate-900 border-2 border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-md space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-3">
+            <div id="res-icon-box" class="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0"></div>
+            <div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span id="res-type-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold"></span>
+                <span id="res-valid-badge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-bold"></span>
+              </div>
+              <h3 id="res-title" class="text-base font-extrabold mt-0.5"></h3>
+            </div>
+          </div>
+          <button id="btn-clear-result" type="button" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+
+        <div id="res-meta-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+
+        <div class="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span id="res-code-label" class="font-bold uppercase tracking-wider text-slate-500"></span>
+            <span id="res-code-length" class="font-mono text-slate-400"></span>
+          </div>
+          <p id="res-code-display" class="font-mono text-xs sm:text-sm font-semibold break-all select-all"></p>
+        </div>
+
+        <div class="space-y-2">
+          <button id="btn-copy-primary" type="button" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md">
+            <i data-lucide="copy" class="w-5 h-5"></i> <span id="btn-copy-primary-text">Copiar para Pagar</span>
+          </button>
+          <div class="flex gap-2">
+            <button id="btn-copy-secondary" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="hash" class="w-4 h-4"></i> Copiar Formatado
+            </button>
+            <a id="btn-open-url" href="#" target="_blank" rel="noopener noreferrer" class="hidden flex-1 py-2.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="external-link" class="w-4 h-4"></i> Abrir Link
+            </a>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-2">
+          <input id="res-nickname-input" type="text" placeholder="Apelido da conta (ex: Luz, Fornecedor)"
+            class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+          <button id="btn-save-history" type="button" class="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0">
+            <i data-lucide="bookmark-plus" class="w-4 h-4"></i> <span id="btn-save-history-text">Salvar</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Entrada Manual -->
+      <details class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm group">
+        <summary class="flex items-center justify-between p-4 cursor-pointer list-none select-none">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center"><i data-lucide="keyboard" class="w-4 h-4"></i></div>
+            <div>
+              <p class="text-sm font-bold">Digitar ou colar código manualmente</p>
+              <p class="text-xs text-slate-500">Boleto (44/47/48d) ou PIX Copia e Cola</p>
+            </div>
+          </div>
+          <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 group-open:rotate-180 transition-transform"></i>
+        </summary>
+        <div class="px-4 pb-4 pt-1 space-y-2.5 border-t border-slate-100 dark:border-slate-800">
+          <textarea id="manual-code-input" rows="3" placeholder="Cole os números do boleto ou o PIX Copia e Cola..."
+            class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs resize-none focus:outline-none focus:border-emerald-500"></textarea>
+          <button id="btn-analyze-manual" type="button" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold inline-flex items-center gap-1.5">
+            <i data-lucide="sparkles" class="w-4 h-4"></i> Analisar Código
+          </button>
+        </div>
+      </details>
+    </section>
+
+    <!-- =======================================================================
+         ABA 3: HISTÓRICO (Caixa PIX do Dia + Contas a Pagar + Backup JSON)
+         ======================================================================= -->
+    <section id="view-history" class="view-section hidden max-w-3xl mx-auto space-y-5">
+
+      <!-- Sub-abas do Histórico + Botões de Backup -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl">
+          <button data-hist-tab="pixlog" type="button" class="hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm">
+            PIX Cobrados
+          </button>
+          <button data-hist-tab="bills" type="button" class="hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400">
+            Contas / Boletos
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="btn-export-backup" type="button" class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold inline-flex items-center gap-1">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-600"></i> Backup
+          </button>
+          <button id="btn-import-backup" type="button" class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold inline-flex items-center gap-1">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-sky-600"></i> Restaurar
+          </button>
+          <input id="backup-file-input" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+
+      <!-- SUB-ABA A: HISTÓRICO DE PIX COBRADOS NO BALCÃO -->
+      <div id="hist-panel-pixlog" class="space-y-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-gradient-to-br from-emerald-600 to-teal-700 rounded-2xl p-4 text-white shadow-sm">
+            <p class="text-xs font-medium text-emerald-100">Recebido Hoje (PIX)</p>
+            <p id="pixlog-today-total" class="text-2xl font-extrabold mt-1 tabular-nums">R$ 0,00</p>
+          </div>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+            <p class="text-xs font-medium text-slate-500">Cobranças Hoje</p>
+            <p id="pixlog-today-count" class="text-2xl font-extrabold mt-1 tabular-nums">0</p>
+          </div>
+        </div>
+
+        <div class="flex justify-end">
+          <button id="btn-clear-pixlog" type="button" class="hidden px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Limpar Cobranças
+          </button>
+        </div>
+
+        <div id="pixlog-list" class="space-y-2.5"></div>
+      </div>
+
+      <!-- SUB-ABA B: CONTAS / BOLETOS SALVOS -->
+      <div id="hist-panel-bills" class="hidden space-y-4">
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div class="col-span-2 sm:col-span-1 bg-slate-900 dark:bg-emerald-950/90 rounded-2xl p-4 text-white">
+            <p class="text-xs text-slate-300">Total Pendente</p>
+            <p id="hist-total-pending" class="text-2xl font-extrabold mt-1 tabular-nums">R$ 0,00</p>
+          </div>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-500">Total Pago</p>
+            <p id="hist-total-paid" class="text-xl font-extrabold text-emerald-600 mt-1 tabular-nums">R$ 0,00</p>
+          </div>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-500">Salvos</p>
+            <p id="hist-count-total" class="text-xl font-extrabold mt-1 tabular-nums">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 space-y-2.5">
+          <input id="history-search" type="text" placeholder="Buscar por apelido, banco ou recebedor..."
+            class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+          <div class="flex items-center justify-between gap-2">
+            <div class="inline-flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+              <button data-filter="all" type="button" class="hist-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 shadow-sm">Todos</button>
+              <button data-filter="pending" type="button" class="hist-filter-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-500">Pendentes</button>
+              <button data-filter="paid" type="button" class="hist-filter-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-500">Pagos</button>
+            </div>
+            <button id="btn-clear-history" type="button" class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 inline-flex items-center gap-1">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Limpar
+            </button>
+          </div>
+        </div>
+
+        <div id="history-list" class="space-y-3"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- NAVEGAÇÃO INFERIOR FIXA PARA CELULAR -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 py-2">
+    <div class="max-w-md mx-auto grid grid-cols-3 gap-1">
+      <button data-nav="pix" type="button" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <i data-lucide="qr-code" class="w-5 h-5 mb-0.5"></i><span>Cobrar PIX</span>
+      </button>
+      <button data-nav="scanner" type="button" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition">
+        <i data-lucide="scan-barcode" class="w-5 h-5 mb-0.5"></i><span>Ler / Pagar</span>
+      </button>
+      <button data-nav="history" type="button" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition relative">
+        <div class="relative">
+          <i data-lucide="clock" class="w-5 h-5 mb-0.5"></i>
+          <span class="pending-badge hidden absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full bg-emerald-600 text-white flex items-center justify-center">0</span>
+        </div>
+        <span>Histórico</span>
+      </button>
+    </div>
+  </nav>
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* =====================================================================
+         1. CONSTANTES E TABELAS
+         ===================================================================== */
+      const BANKS_BR = {
+        '001': 'Banco do Brasil', '003': 'Banco da Amazônia', '004': 'Banco do Nordeste',
+        '021': 'Banestes', '033': 'Santander', '041': 'Banrisul', '070': 'BRB',
+        '077': 'Banco Inter', '084': 'Uniprime', '085': 'Ailos / Viacredi',
+        '104': 'Caixa Econômica Federal', '136': 'Unicred', '197': 'Stone',
+        '208': 'BTG Pactual', '212': 'Banco Original', '218': 'Banco BS2',
+        '237': 'Bradesco', '260': 'Nubank', '290': 'PagBank', '318': 'Banco BMG',
+        '323': 'Mercado Pago', '336': 'C6 Bank', '341': 'Itaú Unibanco',
+        '364': 'Efí (Gerencianet)', '380': 'PicPay', '389': 'Banco Mercantil',
+        '403': 'Cora SCD', '422': 'Banco Safra', '623': 'Banco Pan',
+        '655': 'Neon / Votorantim', '748': 'Sicredi', '756': 'Sicoob'
+      };
+
+      const CONCESSIONARIA_SEGMENTS = {
+        '1': 'Prefeituras / Tributos', '2': 'Saneamento (Água)', '3': 'Energia e Gás',
+        '4': 'Telecomunicações', '5': 'Órgãos Governamentais', '6': 'Carnês e Empresas',
+        '7': 'Multas de Trânsito', '9': 'Uso Exclusivo do Banco'
+      };
+
+      const PIX_KEY_PLACEHOLDERS = {
+        telefone: 'Ex: 11999999999',
+        cpf_cnpj: 'Ex: 12345678900 ou CNPJ',
+        email: 'Ex: loja@email.com',
+        aleatoria: 'Ex: 123e4567-e89b-12d3-a456-426614174000'
+      };
+
+      const KEYS = {
+        HISTORY: 'pagafacil_pro_history_v2',
+        PIXLOG: 'pagafacil_pro_pixlog_v2',
+        PROFILES: 'pagafacil_pro_profiles_v2',
+        PRESETS: 'pagafacil_pro_presets_v2',
+        STORE: 'pagafacil_pro_store_v2',
+        THEME: 'pagafacil_pro_theme_v2',
+        SOUND: 'pagafacil_pro_sound_v2'
+      };
+
+      const state = {
+        activeView: 'pix',
+        histTab: 'pixlog',
+        inputMode: 'upload',
+        historyFilter: 'all',
+        historySearch: '',
+        soundEnabled: true,
+        history: [],
+        pixLog: [],
+        profiles: [],
+        presets: [],
+        currentResult: null,
+        currentHistoryId: null,
+        isScanning: false,
+        cameraActive: false,
+        liveScanner: null,
+        camerasList: [],
+        currentCameraIndex: 0,
+        wakeLock: null,
+        kioskRotated: false,
+        editor: {
+          image: null,
+          processedCanvas: null,
+          rotation: 0,
+          highContrast: false,
+          crop: { x: 0.03, y: 0.03, w: 0.94, h: 0.94 },
+          dragMode: null,
+          dragStart: null,
+          cropStart: null,
+          canvasWidth: 0,
+          canvasHeight: 0
+        },
+        generatedPix: {
+          payload: '',
+          nome: '',
+          cidade: '',
+          valorFloat: 0,
+          txid: ''
+        },
+        calc: { expr: '' }
+      };
+
+      /* =====================================================================
+         2. UTILITÁRIOS (Áudio Offline, Vibração, Formatação, Clipboard)
+         ===================================================================== */
+      function playBeep(freq = 880, duration = 0.11) {
+        if (navigator.vibrate) {
+          try { navigator.vibrate(35); } catch {}
+        }
+        if (!state.soundEnabled) return;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, ctx.currentTime);
+          gain.gain.setValueAtTime(0.12, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + duration);
+          setTimeout(() => ctx.close(), 300);
+        } catch {}
+      }
+
+      function formatBRL(value) {
+        if (value === null || value === undefined || isNaN(value)) return 'Não informado';
+        return Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      }
+
+      function parseMoneyInput(str) {
+        if (!str) return 0;
+        const clean = String(str).replace(/[^\d.,]/g, '').replace(',', '.');
+        const val = parseFloat(clean);
+        return isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
+      }
+
+      function formatDateBR(isoDate) {
+        if (!isoDate) return 'Sem vencimento';
+        const p = isoDate.split('-');
+        return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : isoDate;
+      }
+
+      function formatDateTimeBR(ts) {
+        try {
+          return new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        } catch { return ''; }
+      }
+
+      function isSameDay(ts1, ts2) {
+        const a = new Date(ts1), b = new Date(ts2);
+        return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function copyToClipboard(text) {
+        return new Promise((resolve) => {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => resolve(true)).catch(() => fallbackCopy());
+          } else {
+            fallbackCopy();
+          }
+          function fallbackCopy() {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = text;
+              ta.setAttribute('readonly', '');
+              ta.style.position = 'fixed';
+              ta.style.top = '-9999px';
+              document.body.appendChild(ta);
+              ta.select();
+              ta.setSelectionRange(0, text.length);
+              const ok = document.execCommand('copy');
+              document.body.removeChild(ta);
+              resolve(ok);
+            } catch { resolve(false); }
+          }
+        });
+      }
+
+      function showToast(message, type = 'success') {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        const styles = {
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          info: 'bg-slate-800 text-white border-slate-700',
+          warning: 'bg-amber-500 text-slate-950 border-amber-400',
+          error: 'bg-rose-600 text-white border-rose-500'
+        };
+        toast.className = `pointer-events-auto flex items-center gap-2 px-4 py-3 rounded-2xl border shadow-lg text-sm font-semibold transition-all duration-300 opacity-0 ${styles[type] || styles.info}`;
+        toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+        container.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.remove('opacity-0'));
+        setTimeout(() => {
+          toast.classList.add('opacity-0');
+          setTimeout(() => toast.remove(), 300);
+        }, 3000);
+      }
+
+      function showConfirm(title, message) {
+        return new Promise((resolve) => {
+          const modal = document.getElementById('confirm-modal');
+          document.getElementById('confirm-modal-title').textContent = title;
+          document.getElementById('confirm-modal-message').textContent = message;
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+          const btnCancel = document.getElementById('confirm-modal-cancel');
+          const btnOk = document.getElementById('confirm-modal-ok');
+          const cleanup = (res) => {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            btnCancel.onclick = null;
+            btnOk.onclick = null;
+            resolve(res);
+          };
+          btnCancel.onclick = () => cleanup(false);
+          btnOk.onclick = () => cleanup(true);
+        });
+      }
+
+      /* =====================================================================
+         3. VALIDADORES RIGOROSOS DE CHAVE PIX
+         ===================================================================== */
+      function isValidCPF(cpf) {
+        if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
+        let sum = 0;
+        for (let i = 0; i < 9; i++) sum += parseInt(cpf[i], 10) * (10 - i);
+        let d1 = (sum * 10) % 11; if (d1 === 10) d1 = 0;
+        if (d1 !== parseInt(cpf[9], 10)) return false;
+        sum = 0;
+        for (let i = 0; i < 10; i++) sum += parseInt(cpf[i], 10) * (11 - i);
+        let d2 = (sum * 10) % 11; if (d2 === 10) d2 = 0;
+        return d2 === parseInt(cpf[10], 10);
+      }
+
+      function isValidCNPJ(cnpj) {
+        if (!/^\d{14}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
+        const calc = (base, weights) => {
+          const s = base.split('').reduce((acc, d, i) => acc + parseInt(d, 10) * weights[i], 0);
+          const r = s % 11;
+          return r < 2 ? 0 : 11 - r;
+        };
+        const d1 = calc(cnpj.slice(0, 12), [5,4,3,2,9,8,7,6,5,4,3,2]);
+        const d2 = calc(cnpj.slice(0, 13), [6,5,4,3,2,9,8,7,6,5,4,3,2]);
+        return d1 === parseInt(cnpj[12], 10) && d2 === parseInt(cnpj[13], 10);
+      }
+
+      function validateAndFormatPixKey(tipo, rawKey) {
+        const raw = (rawKey || '').trim();
+        if (!raw) return { valid: false, msg: 'Chave vazia', formatted: '' };
+
+        if (tipo === 'telefone') {
+          const digits = raw.replace(/\D/g, '');
+          if (digits.length === 10 || digits.length === 11) {
+            return { valid: true, msg: 'Celular válido', formatted: '+55' + digits };
+          }
+          if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+            return { valid: true, msg: 'Celular válido', formatted: '+' + digits };
+          }
+          return { valid: false, msg: 'Use DDD + número (10 ou 11 dígitos)', formatted: '' };
+        }
+
+        if (tipo === 'cpf_cnpj') {
+          const digits = raw.replace(/\D/g, '');
+          if (digits.length === 11) {
+            return isValidCPF(digits)
+              ? { valid: true, msg: 'CPF válido', formatted: digits }
+              : { valid: false, msg: 'CPF com dígito inválido', formatted: '' };
+          }
+          if (digits.length === 14) {
+            return isValidCNPJ(digits)
+              ? { valid: true, msg: 'CNPJ válido', formatted: digits }
+              : { valid: false, msg: 'CNPJ com dígito inválido', formatted: '' };
+          }
+          return { valid: false, msg: 'CPF (11) ou CNPJ (14) dígitos', formatted: '' };
+        }
+
+        if (tipo === 'email') {
+          const email = raw.toLowerCase();
+          const ok = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 77;
+          return ok
+            ? { valid: true, msg: 'E-mail válido', formatted: email }
+            : { valid: false, msg: 'E-mail inválido', formatted: '' };
+        }
+
+        if (tipo === 'aleatoria') {
+          const ok = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+          return ok
+            ? { valid: true, msg: 'Chave EVP válida', formatted: raw.toLowerCase() }
+            : { valid: false, msg: 'Formato UUID inválido', formatted: '' };
+        }
+
+        return { valid: false, msg: 'Tipo inválido', formatted: '' };
+      }
+
+      /* =====================================================================
+         4. MOTOR FINANCEIRO (BOLETOS, CONCESSIONÁRIAS, PIX EMV + CRC16 REAL)
+         ===================================================================== */
+      function crc16(payload) {
+        let crc = 0xFFFF;
+        for (let i = 0; i < payload.length; i++) {
+          crc ^= (payload.charCodeAt(i) << 8) & 0xFFFF;
+          for (let j = 0; j < 8; j++) {
+            crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xFFFF) : ((crc << 1) & 0xFFFF);
+          }
+        }
+        return crc.toString(16).toUpperCase().padStart(4, '0');
+      }
+
+      function formatEmvField(id, value) {
+        return id + String(value.length).padStart(2, '0') + value;
+      }
+
+      function limparTextoPix(str) {
+        return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ]/g, '').trim();
+      }
+
+      function limparTxid(str) {
+        const cleaned = String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').substring(0, 25);
+        return cleaned || '***';
+      }
+
+      function calcMod10(numStr) {
+        let sum = 0, mult = 2;
+        for (let i = numStr.length - 1; i >= 0; i--) {
+          let p = parseInt(numStr[i], 10) * mult;
+          if (p > 9) p = Math.floor(p / 10) + (p % 10);
+          sum += p;
+          mult = mult === 2 ? 1 : 2;
+        }
+        const rem = sum % 10;
+        return rem === 0 ? 0 : 10 - rem;
+      }
+
+      function calcMod11Concessionaria(numStr) {
+        let sum = 0, w = 2;
+        for (let i = numStr.length - 1; i >= 0; i--) {
+          sum += parseInt(numStr[i], 10) * w;
+          w = w === 9 ? 2 : w + 1;
+        }
+        const rem = sum % 11;
+        if (rem === 0 || rem === 1) return 0;
+        if (rem === 10) return 1;
+        return 11 - rem;
+      }
+
+      function calcMod11Boleto(numStr43) {
+        let sum = 0, w = 2;
+        for (let i = numStr43.length - 1; i >= 0; i--) {
+          sum += parseInt(numStr43[i], 10) * w;
+          w = w === 9 ? 2 : w + 1;
+        }
+        const dv = 11 - (sum % 11);
+        return (dv === 0 || dv === 10 || dv === 11) ? 1 : dv;
+      }
+
+      function calcDueDateFromFactor(factorStr) {
+        const factor = parseInt(factorStr, 10);
+        if (!factor || factor === 0) return null;
+        const baseNew = Date.UTC(2025, 1, 22);
+        const baseOld = Date.UTC(1997, 9, 7);
+        const now = Date.now();
+        let dueMs;
+        if (factor >= 1000) {
+          const candNew = baseNew + (factor - 1000) * 86400000;
+          const candOld = baseOld + factor * 86400000;
+          dueMs = (candNew - now > 10 * 365 * 86400000 && Math.abs(now - candOld) < 5 * 365 * 86400000)
+            ? candOld : candNew;
+        } else {
+          dueMs = baseOld + factor * 86400000;
+        }
+        const d = new Date(dueMs);
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      }
+
+      function parseBoleto44(bar44, fieldDvsOk = true) {
+        const bankCode = bar44.slice(0, 3);
+        const currency = bar44.slice(3, 4);
+        const dvGeral = bar44.slice(4, 5);
+        const fatorStr = bar44.slice(5, 9);
+        const valorStr = bar44.slice(9, 19);
+        const campoLivre = bar44.slice(19, 44);
+
+        const c1Raw = bankCode + currency + campoLivre.slice(0, 5);
+        const c2Raw = campoLivre.slice(5, 15);
+        const c3Raw = campoLivre.slice(15, 25);
+        const c1 = c1Raw + calcMod10(c1Raw);
+        const c2 = c2Raw + calcMod10(c2Raw);
+        const c3 = c3Raw + calcMod10(c3Raw);
+        const c4 = dvGeral;
+        const c5 = fatorStr + valorStr;
+
+        const clean47 = c1 + c2 + c3 + c4 + c5;
+        const formatted47 = `${c1.slice(0, 5)}.${c1.slice(5)} ${c2.slice(0, 5)}.${c2.slice(5)} ${c3.slice(0, 5)}.${c3.slice(5)} ${c4} ${c5}`;
+        const isDvValid = fieldDvsOk && (String(calcMod11Boleto(bar44.slice(0, 4) + bar44.slice(5))) === dvGeral);
+        const amountNum = parseInt(valorStr, 10) / 100;
+
+        return {
+          type: 'boleto',
+          typeLabel: 'Boleto',
+          title: BANKS_BR[bankCode] ? `${bankCode} - ${BANKS_BR[bankCode]}` : `Banco ${bankCode}`,
+          bankCode,
+          amount: amountNum > 0 ? amountNum : null,
+          dueDate: calcDueDateFromFactor(fatorStr),
+          isDvValid,
+          copyClean: clean47,
+          copyFormatted: formatted47,
+          codeLabel: 'Linha Digitável (47 dígitos)',
+          defaultNickname: BANKS_BR[bankCode] ? `Boleto ${BANKS_BR[bankCode]}` : `Boleto ${bankCode}`
+        };
+      }
+
+      function parseBoleto47(dig47) {
+        const dv1Ok = String(calcMod10(dig47.slice(0, 9))) === dig47[9];
+        const dv2Ok = String(calcMod10(dig47.slice(10, 20))) === dig47[20];
+        const dv3Ok = String(calcMod10(dig47.slice(21, 31))) === dig47[31];
+        const bar44 = dig47.slice(0, 4) + dig47.slice(32, 33) + dig47.slice(33, 47) + dig47.slice(4, 9) + dig47.slice(10, 20) + dig47.slice(21, 31);
+        return parseBoleto44(bar44, dv1Ok && dv2Ok && dv3Ok);
+      }
+
+      function parseConcessionaria44(bar44, fieldDvsOk = true) {
+        const seg = bar44[1];
+        const valueId = bar44[2];
+        const useMod10 = valueId === '6' || valueId === '7';
+        const hasRealValue = valueId === '6' || valueId === '8';
+        const blocks = [bar44.slice(0, 11), bar44.slice(11, 22), bar44.slice(22, 33), bar44.slice(33, 44)];
+        const blocksDv = blocks.map(b => ({ b, dv: useMod10 ? calcMod10(b) : calcMod11Concessionaria(b) }));
+        const clean48 = blocksDv.map(x => `${x.b}${x.dv}`).join('');
+        const formatted48 = blocksDv.map(x => `${x.b}-${x.dv}`).join(' ');
+        const amountNum = hasRealValue ? parseInt(bar44.slice(4, 15), 10) / 100 : 0;
+        const withoutDv = bar44.slice(0, 3) + bar44.slice(4);
+        const expectedDv = useMod10 ? calcMod10(withoutDv) : calcMod11Concessionaria(withoutDv);
+        const segName = CONCESSIONARIA_SEGMENTS[seg] || 'Conta de Consumo';
+
+        return {
+          type: 'conta',
+          typeLabel: 'Consumo',
+          title: segName,
+          amount: amountNum > 0 ? amountNum : null,
+          dueDate: null,
+          isDvValid: fieldDvsOk && (String(expectedDv) === bar44[3]),
+          copyClean: clean48,
+          copyFormatted: formatted48,
+          codeLabel: `Linha Digitável (48d • Mód ${useMod10 ? '10' : '11'})`,
+          defaultNickname: segName.split('/')[0].trim()
+        };
+      }
+
+      function parseConcessionaria48(dig48) {
+        const useMod10 = dig48[2] === '6' || dig48[2] === '7';
+        const calc = (s) => useMod10 ? calcMod10(s) : calcMod11Concessionaria(s);
+        const dvsOk = [0, 12, 24, 36].every(idx => String(calc(dig48.slice(idx, idx + 11))) === dig48[idx + 11]);
+        const bar44 = dig48.slice(0, 11) + dig48.slice(12, 23) + dig48.slice(24, 35) + dig48.slice(36, 47);
+        return parseConcessionaria44(bar44, dvsOk);
+      }
+
+      function parseEmvTlv(payload) {
+        const map = {};
+        let i = 0;
+        while (i + 4 <= payload.length) {
+          const tag = payload.slice(i, i + 2);
+          const len = parseInt(payload.slice(i + 2, i + 4), 10);
+          if (isNaN(len) || len < 0 || i + 4 + len > payload.length) break;
+          map[tag] = payload.slice(i + 4, i + 4 + len);
+          i += 4 + len;
+        }
+        return map;
+      }
+
+      function parsePixEmv(raw) {
+        const clean = raw.trim();
+        const tags = parseEmvTlv(clean);
+        const receiver = tags['59'] ? tags['59'].trim() : 'Recebedor não informado';
+        const city = tags['60'] ? tags['60'].trim() : 'Cidade não informada';
+        const amount = tags['54'] ? parseFloat(tags['54']) : null;
+        let pixKey = null;
+        if (tags['26']) {
+          const sub26 = parseEmvTlv(tags['26']);
+          pixKey = sub26['01'] || sub26['25'] || null;
+        }
+        let crcOk = false;
+        if (clean.length > 8 && tags['63'] && tags['63'].length === 4) {
+          const bodyWithoutCrc = clean.slice(0, -4);
+          crcOk = crc16(bodyWithoutCrc) === clean.slice(-4).toUpperCase();
+        }
+        return {
+          type: 'pix',
+          typeLabel: 'PIX',
+          title: receiver,
+          city,
+          pixKey,
+          amount: !isNaN(amount) && amount > 0 ? amount : null,
+          dueDate: null,
+          isDvValid: crcOk,
+          copyClean: clean,
+          copyFormatted: clean,
+          codeLabel: 'PIX Copia e Cola (EMV)',
+          defaultNickname: receiver !== 'Recebedor não informado' ? `PIX - ${receiver}` : 'Pagamento PIX'
+        };
+      }
+
+      function analyzeDecodedText(rawText) {
+        const trimmed = (rawText || '').trim();
+        if (!trimmed) return null;
+        if (trimmed.startsWith('000201')) return parsePixEmv(trimmed);
+
+        const digits = trimmed.replace(/[\s.\-]/g, '');
+        if (/^\d+$/.test(digits)) {
+          if (digits.length === 44) return digits.startsWith('8') ? parseConcessionaria44(digits) : parseBoleto44(digits);
+          if (digits.length === 47 && !digits.startsWith('8')) return parseBoleto47(digits);
+          if (digits.length === 48 && digits.startsWith('8')) return parseConcessionaria48(digits);
+        }
+
+        const isUrl = /^https?:\/\/[^\s]+$/i.test(trimmed);
+        return {
+          type: isUrl ? 'link' : 'other',
+          typeLabel: isUrl ? 'Link' : 'Código',
+          title: isUrl ? 'Link Detectado' : 'Conteúdo Decodificado',
+          amount: null,
+          dueDate: null,
+          isDvValid: false,
+          url: isUrl ? trimmed : null,
+          copyClean: trimmed,
+          copyFormatted: trimmed,
+          codeLabel: isUrl ? 'URL' : 'Texto Bruto',
+          defaultNickname: isUrl ? 'Link' : 'Código'
+        };
+      }
+
+      /* =====================================================================
+         5. PERSISTÊNCIA (LOCALSTORAGE + PERFIS + FAVORITOS + BACKUP JSON)
+         ===================================================================== */
+      function loadAllStorage() {
+        try { state.history = JSON.parse(localStorage.getItem(KEYS.HISTORY) || '[]'); } catch { state.history = []; }
+        try { state.pixLog = JSON.parse(localStorage.getItem(KEYS.PIXLOG) || '[]'); } catch { state.pixLog = []; }
+        try { state.profiles = JSON.parse(localStorage.getItem(KEYS.PROFILES) || '[]'); } catch { state.profiles = []; }
+        try { state.presets = JSON.parse(localStorage.getItem(KEYS.PRESETS) || '[]'); } catch { state.presets = []; }
+        state.soundEnabled = localStorage.getItem(KEYS.SOUND) !== 'off';
+        updateSoundUI();
+
+        try {
+          const store = JSON.parse(localStorage.getItem(KEYS.STORE) || 'null');
+          if (store) {
+            if (store.tipo) document.getElementById('pix-tipo-chave').value = store.tipo;
+            if (store.chave) document.getElementById('pix-chave').value = store.chave;
+            if (store.nome) document.getElementById('pix-nome').value = store.nome;
+            if (store.cidade) document.getElementById('pix-cidade').value = store.cidade;
+          }
+        } catch {}
+        updatePixKeyPlaceholder();
+        validateKeyUI();
+      }
+
+      function saveStoreData() {
+        const data = {
+          tipo: document.getElementById('pix-tipo-chave').value,
+          chave: document.getElementById('pix-chave').value.trim(),
+          nome: document.getElementById('pix-nome').value.trim(),
+          cidade: document.getElementById('pix-cidade').value.trim()
+        };
+        try { localStorage.setItem(KEYS.STORE, JSON.stringify(data)); } catch {}
+      }
+
+      function renderProfiles() {
+        const bar = document.getElementById('profiles-bar');
+        if (state.profiles.length === 0) {
+          bar.innerHTML = `<span class="text-xs text-slate-400">Nenhum perfil salvo ainda. Preencha abaixo e clique em "Salvar Chave Atual".</span>`;
+          return;
+        }
+        bar.innerHTML = state.profiles.map(p => `
+          <div class="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <button type="button" data-load-profile="${p.id}" class="px-3 py-1.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition">
+              ${escapeHtml(p.nome)}
+            </button>
+            <button type="button" data-del-profile="${p.id}" title="Remover perfil" class="px-2 py-1.5 text-slate-400 hover:text-rose-500 border-l border-slate-200 dark:border-slate-700">×</button>
+          </div>
+        `).join('');
+      }
+
+      function renderPresets() {
+        const el = document.getElementById('presets-list');
+        if (state.presets.length === 0) {
+          el.innerHTML = `<span class="text-xs text-slate-400">Salve valores frequentes (ex: Cópia de Chave R$ 10,00) para cobrar com 1 toque.</span>`;
+          return;
+        }
+        el.innerHTML = state.presets.map(p => `
+          <div class="inline-flex items-center rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 overflow-hidden">
+            <button type="button" data-use-preset="${p.id}" class="px-3 py-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 transition">
+              ${escapeHtml(p.label)} • ${formatBRL(p.value)}
+            </button>
+            <button type="button" data-del-preset="${p.id}" class="px-2 py-1.5 text-amber-600/70 hover:text-rose-600 border-l border-amber-200 dark:border-amber-800/60">×</button>
+          </div>
+        `).join('');
+      }
+
+      /* =====================================================================
+         6. GERADOR PIX + PLAQUINHA PNG + MODO TELA CHEIA + IMPRESSÃO NATIVA
+         ===================================================================== */
+      function updatePixKeyPlaceholder() {
+        const tipo = document.getElementById('pix-tipo-chave').value;
+        document.getElementById('pix-chave').placeholder = PIX_KEY_PLACEHOLDERS[tipo] || 'Sua chave PIX';
+      }
+
+      function validateKeyUI() {
+        const tipo = document.getElementById('pix-tipo-chave').value;
+        const chave = document.getElementById('pix-chave').value;
+        const statusEl = document.getElementById('pix-chave-status');
+        if (!chave.trim()) { statusEl.textContent = ''; return; }
+        const res = validateAndFormatPixKey(tipo, chave);
+        statusEl.textContent = res.valid ? `✓ ${res.msg}` : `✕ ${res.msg}`;
+        statusEl.className = res.valid ? 'text-[11px] font-bold text-emerald-600 dark:text-emerald-400' : 'text-[11px] font-bold text-rose-500';
+      }
+
+      function gerarPixBalcao(recordLog = true) {
+        const tipo = document.getElementById('pix-tipo-chave').value;
+        const chaveRaw = document.getElementById('pix-chave').value.trim();
+        const nomeRaw = document.getElementById('pix-nome').value;
+        const cidadeRaw = document.getElementById('pix-cidade').value;
+        const valorRaw = document.getElementById('pix-valor').value.trim();
+        const txidRaw = document.getElementById('pix-txid').value.trim();
+
+        const keyCheck = validateAndFormatPixKey(tipo, chaveRaw);
+        if (!keyCheck.valid) {
+          showToast(`Chave PIX inválida: ${keyCheck.msg}`, 'warning');
+          return;
+        }
+
+        const nome = limparTextoPix(nomeRaw).substring(0, 25);
+        const cidade = limparTextoPix(cidadeRaw).substring(0, 15);
+        if (!nome || !cidade) {
+          showToast('Preencha Nome da Loja e Cidade.', 'warning');
+          return;
+        }
+
+        saveStoreData();
+
+        const valorFloat = parseMoneyInput(valorRaw);
+        const strValor = valorFloat > 0 ? formatEmvField('54', valorFloat.toFixed(2)) : '';
+        const txid = limparTxid(txidRaw);
+
+        const accountInfo = formatEmvField('26', formatEmvField('00', 'br.gov.bcb.pix') + formatEmvField('01', keyCheck.formatted));
+        let payload =
+          formatEmvField('00', '01') +
+          accountInfo +
+          formatEmvField('52', '0000') +
+          formatEmvField('53', '986') +
+          strValor +
+          formatEmvField('58', 'BR') +
+          formatEmvField('59', nome) +
+          formatEmvField('60', cidade) +
+          formatEmvField('62', formatEmvField('05', txid)) +
+          '6304';
+
+        payload += crc16(payload);
+        state.generatedPix = { payload, nome, cidade, valorFloat, txid };
+
+        renderGeneratedPixPanel();
+        playBeep(920, 0.12);
+        showToast('QR Code PIX gerado!', 'success');
+
+        if (recordLog) {
+          state.pixLog.unshift({
+            id: 'px_' + Date.now(),
+            createdAt: Date.now(),
+            nome,
+            cidade,
+            valorFloat,
+            txid,
+            payload,
+            status: 'pending'
+          });
+          if (state.pixLog.length > 200) state.pixLog.pop();
+          try { localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog)); } catch {}
+          renderPixLog();
+        }
+
+        if (window.innerWidth < 1024) {
+          document.getElementById('pix-result-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+
+      function renderGeneratedPixPanel() {
+        const { payload, nome, cidade, valorFloat, txid } = state.generatedPix;
+        const qrContainer = document.getElementById('pix-qrcode-box');
+        qrContainer.innerHTML = '';
+        if (typeof window.QRCode !== 'function') {
+          showToast('Biblioteca QRCode não carregada.', 'error');
+          return;
+        }
+        new QRCode(qrContainer, {
+          text: payload,
+          width: 230,
+          height: 230,
+          colorDark: '#000000',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+
+        document.getElementById('pix-plaque-name').textContent = nome;
+        document.getElementById('pix-plaque-city').textContent = cidade;
+        document.getElementById('pix-plaque-value').textContent = valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre';
+        const txEl = document.getElementById('pix-plaque-txid');
+        if (txid && txid !== '***') {
+          txEl.textContent = `ID: ${txid}`;
+          txEl.classList.remove('hidden');
+        } else {
+          txEl.classList.add('hidden');
+        }
+
+        document.getElementById('pix-payload-text').textContent = payload;
+        document.getElementById('pix-empty-state').classList.add('hidden');
+        document.getElementById('pix-result-panel').classList.remove('hidden');
+      }
+
+      function getGeneratedQrCanvas() {
+        const box = document.getElementById('pix-qrcode-box');
+        const canvas = box.querySelector('canvas');
+        if (canvas) return canvas;
+        const img = box.querySelector('img');
+        if (img) {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth || 230;
+          c.height = img.naturalHeight || 230;
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          return c;
+        }
+        return null;
+      }
+
+      function buildStyledPlaqueCanvas() {
+        const qrCanvas = getGeneratedQrCanvas();
+        if (!qrCanvas) return null;
+        const { nome, cidade, valorFloat, txid } = state.generatedPix;
+
+        const W = 720, H = 960;
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const ctx = c.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#059669';
+        ctx.fillRect(0, 0, W, 150);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 44px Arial, sans-serif';
+        ctx.fillText('PAGUE COM PIX', W / 2, 78);
+        ctx.font = '600 24px Arial, sans-serif';
+        ctx.fillStyle = '#d1fae5';
+        ctx.fillText('Aponte a câmera do app do seu banco', W / 2, 122);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 38px Arial, sans-serif';
+        ctx.fillText(nome, W / 2, 225);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '600 24px Arial, sans-serif';
+        ctx.fillText(cidade, W / 2, 265);
+
+        const qrSize = 440;
+        const qrX = (W - qrSize) / 2;
+        const qrY = 300;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = 'bold 22px Arial, sans-serif';
+        ctx.fillText('VALOR A PAGAR', W / 2, 815);
+        ctx.fillStyle = '#059669';
+        ctx.font = 'bold 54px Arial, sans-serif';
+        ctx.fillText(valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre', W / 2, 878);
+
+        if (txid && txid !== '***') {
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '600 20px monospace';
+          ctx.fillText(`ID: ${txid}`, W / 2, 922);
+        }
+
+        return c;
+      }
+
+      function imprimirQRBalcao() {
+        const canvas = getGeneratedQrCanvas();
+        if (!canvas) { showToast('Gere um QR Code primeiro.', 'warning'); return; }
+        const formato = document.getElementById('pix-tamanho-impressao').value;
+        const printArea = document.getElementById('print-area');
+        const { nome, cidade, valorFloat, txid } = state.generatedPix;
+
+        printArea.className = '';
+        let imgStyle = `width:${formato};height:${formato};`;
+        if (formato === 'thermal58') {
+          printArea.classList.add('thermal-58');
+          imgStyle = 'width:44mm;height:44mm;';
+        } else if (formato === 'thermal80') {
+          printArea.classList.add('thermal-80');
+          imgStyle = 'width:58mm;height:58mm;';
+        }
+
+        printArea.innerHTML = `
+          <div style="font-weight:900;font-size:16px;margin-bottom:4px;">PAGUE COM PIX</div>
+          <div style="font-weight:700;font-size:14px;">${escapeHtml(nome)}</div>
+          <div style="font-size:11px;margin-bottom:8px;">${escapeHtml(cidade)}</div>
+          <img src="${canvas.toDataURL('image/png')}" style="${imgStyle}" alt="QR PIX" />
+          <div style="font-weight:900;font-size:18px;margin-top:8px;">${valorFloat > 0 ? escapeHtml(formatBRL(valorFloat)) : 'Valor livre'}</div>
+          ${txid && txid !== '***' ? `<div style="font-size:11px;font-family:monospace;margin-top:2px;">ID: ${escapeHtml(txid)}</div>` : ''}
+        `;
+
+        setTimeout(() => window.print(), 150);
+      }
+
+      async function compartilharPlaquinhaPNG() {
+        const plaque = buildStyledPlaqueCanvas();
+        if (!plaque) { showToast('Gere um QR Code primeiro.', 'warning'); return; }
+        plaque.toBlob(async (blob) => {
+          if (!blob) return;
+          const file = new File([blob], 'Plaquinha_PIX.png', { type: 'image/png' });
+          const { nome, valorFloat } = state.generatedPix;
+          const text = valorFloat > 0 ? `PIX ${nome} - ${formatBRL(valorFloat)}` : `PIX ${nome}`;
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: 'Plaquinha PIX', text });
+              return;
+            } catch (e) { if (e && e.name === 'AbortError') return; }
+          }
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = 'Plaquinha_PIX.png';
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Plaquinha_PIX.png salva!', 'success');
+        }, 'image/png');
+      }
+
+      function enviarWhatsAppPix() {
+        const { payload, nome, valorFloat } = state.generatedPix;
+        if (!payload) return;
+        const valorTxt = valorFloat > 0 ? `\n*Valor:* ${formatBRL(valorFloat)}` : '';
+        const msg = `*PIX - ${nome}*${valorTxt}\n\nCopie o código abaixo e cole na opção *PIX Copia e Cola* do seu banco:\n\n${payload}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+      }
+
+      /* =====================================================================
+         7. MODO TELA CHEIA "VIRAR PARA O CLIENTE" + WAKE LOCK
+         ===================================================================== */
+      async function openKioskMode() {
+        if (!state.generatedPix.payload) return;
+        const { payload, nome, cidade, valorFloat, txid } = state.generatedPix;
+        const modal = document.getElementById('kiosk-modal');
+        const qrBox = document.getElementById('kiosk-qr-box');
+        qrBox.innerHTML = '';
+        new QRCode(qrBox, { text: payload, width: 260, height: 260, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+
+        document.getElementById('kiosk-store-name').textContent = nome;
+        document.getElementById('kiosk-store-city').textContent = cidade;
+        document.getElementById('kiosk-value').textContent = valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre';
+        const txEl = document.getElementById('kiosk-txid');
+        if (txid && txid !== '***') { txEl.textContent = `ID: ${txid}`; txEl.classList.remove('hidden'); }
+        else txEl.classList.add('hidden');
+
+        state.kioskRotated = false;
+        document.getElementById('kiosk-content').classList.remove('rotate-180-smooth');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+
+        if ('wakeLock' in navigator) {
+          try {
+            state.wakeLock = await navigator.wakeLock.request('screen');
+            document.getElementById('kiosk-wakelock-badge').textContent = 'Tela sempre acesa';
+          } catch {
+            document.getElementById('kiosk-wakelock-badge').textContent = 'Modo Balcão';
+          }
+        }
+      }
+
+      async function closeKioskMode() {
+        const modal = document.getElementById('kiosk-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        if (state.wakeLock) {
+          try { await state.wakeLock.release(); } catch {}
+          state.wakeLock = null;
+        }
+      }
+
+      /* =====================================================================
+         8. EDITOR DE IMAGEM OTIMIZADO (CACHE DE FILTRO) + LEITOR 1D/2D
+         ===================================================================== */
+      const cropCanvas = document.getElementById('crop-canvas');
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+      function getRotatedDimensions() {
+        const img = state.editor.image;
+        if (!img) return { w: 0, h: 0 };
+        const rot90 = state.editor.rotation === 90 || state.editor.rotation === 270;
+        return { w: rot90 ? img.naturalHeight : img.naturalWidth, h: rot90 ? img.naturalWidth : img.naturalHeight };
+      }
+
+      function applyHighContrastFilter(ctx, width, height) {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const d = imgData.data;
+        let totalLum = 0;
+        for (let i = 0; i < d.length; i += 4) totalLum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const threshold = Math.max(95, Math.min(185, (totalLum / (d.length / 4)) * 0.92));
+        for (let i = 0; i < d.length; i += 4) {
+          const val = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) > threshold ? 255 : 0;
+          d[i] = d[i + 1] = d[i + 2] = val;
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      function rebuildProcessedPreview() {
+        const img = state.editor.image;
+        if (!img) return;
+        const wrapper = document.getElementById('canvas-wrapper');
+        const maxW = Math.max(260, wrapper.clientWidth - 2);
+        const maxH = Math.min(420, window.innerHeight * 0.48);
+        const rotDim = getRotatedDimensions();
+        const scale = Math.min(maxW / rotDim.w, maxH / rotDim.h, 1);
+        const cw = Math.round(rotDim.w * scale);
+        const ch = Math.round(rotDim.h * scale);
+
+        const off = document.createElement('canvas');
+        off.width = cw; off.height = ch;
+        const oCtx = off.getContext('2d', { willReadFrequently: true });
+        oCtx.translate(cw / 2, ch / 2);
+        oCtx.rotate((state.editor.rotation * Math.PI) / 180);
+        const dW = (state.editor.rotation === 90 || state.editor.rotation === 270) ? ch : cw;
+        const dH = (state.editor.rotation === 90 || state.editor.rotation === 270) ? cw : ch;
+        oCtx.drawImage(img, -dW / 2, -dH / 2, dW, dH);
+        if (state.editor.highContrast) applyHighContrastFilter(oCtx, cw, ch);
+
+        state.editor.processedCanvas = off;
+        state.editor.canvasWidth = cw;
+        state.editor.canvasHeight = ch;
+        cropCanvas.width = cw;
+        cropCanvas.height = ch;
+        drawCropOverlay();
+      }
+
+      function drawCropOverlay() {
+        if (!state.editor.processedCanvas) return;
+        const cw = state.editor.canvasWidth, ch = state.editor.canvasHeight;
+        cropCtx.clearRect(0, 0, cw, ch);
+        cropCtx.drawImage(state.editor.processedCanvas, 0, 0);
+
+        const c = state.editor.crop;
+        const rx = c.x * cw, ry = c.y * ch, rw = c.w * cw, rh = c.h * ch;
+
+        cropCtx.save();
+        cropCtx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+        cropCtx.beginPath();
+        cropCtx.rect(0, 0, cw, ch);
+        cropCtx.rect(rx, ry, rw, rh);
+        cropCtx.fill('evenodd');
+
+        cropCtx.strokeStyle = '#10b981';
+        cropCtx.lineWidth = 2.5;
+        cropCtx.strokeRect(rx, ry, rw, rh);
+
+        [[rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh]].forEach(([hx, hy]) => {
+          cropCtx.beginPath();
+          cropCtx.arc(hx, hy, 9, 0, Math.PI * 2);
+          cropCtx.fillStyle = '#10b981';
+          cropCtx.fill();
+          cropCtx.lineWidth = 2.5;
+          cropCtx.strokeStyle = '#ffffff';
+          cropCtx.stroke();
+        });
+        cropCtx.restore();
+      }
+
+      function loadImageIntoEditor(fileOrBlob) {
+        const url = URL.createObjectURL(fileOrBlob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          state.editor.image = img;
+          state.editor.rotation = 0;
+          state.editor.highContrast = false;
+          state.editor.crop = { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
+          document.getElementById('editor-hint-banner').classList.add('hidden');
+          document.getElementById('image-editor-card').classList.remove('hidden');
+          rebuildProcessedPreview();
+          if (document.getElementById('toggle-autoscan').checked) runScanFromEditor(true);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); showToast('Erro ao abrir imagem.', 'error'); };
+        img.src = url;
+      }
+
+      function buildCroppedCanvas(extraRotation = 0, forceHighContrast = false) {
+        const img = state.editor.image;
+        const rotDim = getRotatedDimensions();
+        const scale = Math.min(1, 1600 / Math.max(rotDim.w, rotDim.h));
+        const fullW = Math.round(rotDim.w * scale), fullH = Math.round(rotDim.h * scale);
+
+        const tmp = document.createElement('canvas');
+        tmp.width = fullW; tmp.height = fullH;
+        const tCtx = tmp.getContext('2d', { willReadFrequently: true });
+        tCtx.translate(fullW / 2, fullH / 2);
+        tCtx.rotate((state.editor.rotation * Math.PI) / 180);
+        const dW = (state.editor.rotation === 90 || state.editor.rotation === 270) ? fullH : fullW;
+        const dH = (state.editor.rotation === 90 || state.editor.rotation === 270) ? fullW : fullH;
+        tCtx.drawImage(img, -dW / 2, -dH / 2, dW, dH);
+
+        const c = state.editor.crop;
+        const sx = Math.max(0, Math.round(c.x * fullW)), sy = Math.max(0, Math.round(c.y * fullH));
+        const sw = Math.max(20, Math.round(c.w * fullW)), sh = Math.max(20, Math.round(c.h * fullH));
+        const pad = 20, rotExtra = extraRotation === 90 || extraRotation === 270;
+        const out = document.createElement('canvas');
+        out.width = (rotExtra ? sh : sw) + pad * 2;
+        out.height = (rotExtra ? sw : sh) + pad * 2;
+        const oCtx = out.getContext('2d', { willReadFrequently: true });
+        oCtx.fillStyle = '#ffffff';
+        oCtx.fillRect(0, 0, out.width, out.height);
+        oCtx.translate(out.width / 2, out.height / 2);
+        if (extraRotation) oCtx.rotate((extraRotation * Math.PI) / 180);
+        oCtx.drawImage(tmp, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+        if (state.editor.highContrast || forceHighContrast) applyHighContrastFilter(oCtx, out.width, out.height);
+        return out;
+      }
+
+      async function decodeSingleCanvas(canvas) {
+        if (typeof window.jsQR === 'function') {
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const qr = window.jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' });
+            if (qr && qr.data) return qr.data;
+          } catch {}
+        }
+        if ('BarcodeDetector' in window) {
+          try {
+            const det = new window.BarcodeDetector({ formats: ['qr_code', 'itf', 'code_128', 'ean_13', 'code_39'] });
+            const codes = await det.detect(canvas);
+            if (codes && codes[0] && codes[0].rawValue) return codes[0].rawValue;
+          } catch {}
+        }
+        if (typeof window.Html5Qrcode === 'function') {
+          try {
+            const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+            if (blob) {
+              const file = new File([blob], 'scan.png', { type: 'image/png' });
+              const scanner = new Html5Qrcode('hidden-file-reader', false);
+              try {
+                const text = await scanner.scanFile(file, false);
+                if (text) return text;
+              } finally { try { scanner.clear(); } catch {} }
+            }
+          } catch {}
+        }
+        return null;
+      }
+
+      async function runScanFromEditor(isAuto = false) {
+        if (!state.editor.image || state.isScanning) return;
+        state.isScanning = true;
+        const btn = document.getElementById('btn-scan-canvas');
+        const txt = document.getElementById('scan-btn-text');
+        btn.disabled = true; txt.textContent = 'Analisando...';
+
+        try {
+          let decoded = null;
+          for (const a of [{ rot: 0, c: false }, { rot: 0, c: true }, { rot: 90, c: false }, { rot: 270, c: false }]) {
+            decoded = await decodeSingleCanvas(buildCroppedCanvas(a.rot, a.c));
+            if (decoded) break;
+          }
+          if (decoded) {
+            handleSuccessfulDecode(decoded);
+            playBeep(1040, 0.12);
+            showToast('Código lido com sucesso!', 'success');
+          } else {
+            document.getElementById('editor-hint-banner').classList.remove('hidden');
+            if (!isAuto) showToast('Nenhum código encontrado. Recorte mais perto.', 'warning');
+          }
+        } finally {
+          state.isScanning = false; btn.disabled = false; txt.textContent = 'Ler Código';
+        }
+      }
+
+      cropCanvas.addEventListener('pointerdown', (e) => {
+        if (!state.editor.image) return;
+        const rect = cropCanvas.getBoundingClientRect();
+        const pt = { x: (e.clientX - rect.left) * (cropCanvas.width / rect.width), y: (e.clientY - rect.top) * (cropCanvas.height / rect.height) };
+        const cw = state.editor.canvasWidth, ch = state.editor.canvasHeight, c = state.editor.crop;
+        const rx = c.x * cw, ry = c.y * ch, rw = c.w * cw, rh = c.h * ch;
+        const d = (x1, y1, x2, y2) => Math.hypot(x1 - x2, y1 - y2);
+        let mode = null;
+        if (d(pt.x, pt.y, rx, ry) <= 28) mode = 'nw';
+        else if (d(pt.x, pt.y, rx + rw, ry) <= 28) mode = 'ne';
+        else if (d(pt.x, pt.y, rx, ry + rh) <= 28) mode = 'sw';
+        else if (d(pt.x, pt.y, rx + rw, ry + rh) <= 28) mode = 'se';
+        else if (pt.x >= rx && pt.x <= rx + rw && pt.y >= ry && pt.y <= ry + rh) mode = 'move';
+        if (mode) {
+          state.editor.dragMode = mode;
+          state.editor.dragStart = pt;
+          state.editor.cropStart = { ...c };
+          cropCanvas.setPointerCapture(e.pointerId);
+        }
+      });
+
+      cropCanvas.addEventListener('pointermove', (e) => {
+        if (!state.editor.dragMode) return;
+        const rect = cropCanvas.getBoundingClientRect();
+        const pt = { x: (e.clientX - rect.left) * (cropCanvas.width / rect.width), y: (e.clientY - rect.top) * (cropCanvas.height / rect.height) };
+        const dx = (pt.x - state.editor.dragStart.x) / state.editor.canvasWidth;
+        const dy = (pt.y - state.editor.dragStart.y) / state.editor.canvasHeight;
+        const s = state.editor.cropStart, minS = 0.08;
+        let { x, y, w, h } = s;
+        if (state.editor.dragMode === 'move') {
+          x = Math.max(0, Math.min(1 - w, s.x + dx));
+          y = Math.max(0, Math.min(1 - h, s.y + dy));
+        } else if (state.editor.dragMode === 'nw') {
+          const nx = Math.max(0, Math.min(s.x + s.w - minS, s.x + dx));
+          const ny = Math.max(0, Math.min(s.y + s.h - minS, s.y + dy));
+          w = s.w + (s.x - nx); h = s.h + (s.y - ny); x = nx; y = ny;
+        } else if (state.editor.dragMode === 'ne') {
+          const ny = Math.max(0, Math.min(s.y + s.h - minS, s.y + dy));
+          w = Math.max(minS, Math.min(1 - s.x, s.w + dx)); h = s.h + (s.y - ny); y = ny;
+        } else if (state.editor.dragMode === 'sw') {
+          const nx = Math.max(0, Math.min(s.x + s.w - minS, s.x + dx));
+          w = s.w + (s.x - nx); h = Math.max(minS, Math.min(1 - s.y, s.h + dy)); x = nx;
+        } else if (state.editor.dragMode === 'se') {
+          w = Math.max(minS, Math.min(1 - s.x, s.w + dx)); h = Math.max(minS, Math.min(1 - s.y, s.h + dy));
+        }
+        state.editor.crop = { x, y, w, h };
+        drawCropOverlay();
+      });
+      cropCanvas.addEventListener('pointerup', () => state.editor.dragMode = null);
+      cropCanvas.addEventListener('pointercancel', () => state.editor.dragMode = null);
+
+      /* =====================================================================
+         9. CÂMERA AO VIVO
+         ===================================================================== */
+      async function startLiveCamera() {
+        if (state.cameraActive || typeof window.Html5Qrcode !== 'function') return;
+        const btn = document.getElementById('btn-toggle-camera');
+        btn.disabled = true;
+        try {
+          if (state.camerasList.length === 0) {
+            try {
+              const devs = await Html5Qrcode.getCameras();
+              if (devs && devs.length) {
+                state.camerasList = devs;
+                const back = devs.findIndex(d => /back|traseira|rear|environment/i.test(d.label));
+                state.currentCameraIndex = back >= 0 ? back : devs.length - 1;
+              }
+            } catch {}
+          }
+          state.liveScanner = new Html5Qrcode('live-camera-reader', false);
+          const cfg = state.camerasList.length ? state.camerasList[state.currentCameraIndex].id : { facingMode: 'environment' };
+          await state.liveScanner.start(cfg, { fps: 12, qrbox: { width: 260, height: 180 } }, (txt) => {
+            stopLiveCamera();
+            handleSuccessfulDecode(txt);
+            playBeep(1040, 0.14);
+            showToast('Capturado pela câmera!', 'success');
+          }, () => {});
+          state.cameraActive = true;
+          document.getElementById('camera-placeholder').classList.add('hidden');
+          document.getElementById('camera-live-dot').classList.remove('hidden');
+          if (state.camerasList.length > 1) document.getElementById('btn-switch-camera').classList.remove('hidden');
+          btn.classList.replace('bg-emerald-600', 'bg-rose-600');
+          btn.innerHTML = '<i data-lucide="video-off" class="w-4 h-4"></i> Parar';
+        } catch {
+          showToast('Permita o acesso à câmera nas configurações.', 'error');
+        } finally {
+          btn.disabled = false;
+          if (window.lucide) lucide.createIcons({ nodes: [btn] });
+        }
+      }
+
+      async function stopLiveCamera() {
+        if (!state.cameraActive || !state.liveScanner) return;
+        try { await state.liveScanner.stop(); await state.liveScanner.clear(); } catch {}
+        state.cameraActive = false; state.liveScanner = null;
+        document.getElementById('camera-placeholder').classList.remove('hidden');
+        document.getElementById('camera-live-dot').classList.add('hidden');
+        document.getElementById('btn-switch-camera').classList.add('hidden');
+        const btn = document.getElementById('btn-toggle-camera');
+        btn.classList.replace('bg-rose-600', 'bg-emerald-600');
+        btn.innerHTML = '<i data-lucide="video" class="w-4 h-4"></i> Iniciar Câmera';
+        if (window.lucide) lucide.createIcons({ nodes: [btn] });
+      }
+
+      /* =====================================================================
+         10. RESULTADO DA LEITURA + HISTÓRICOS
+         ===================================================================== */
+      function handleSuccessfulDecode(raw) {
+        const res = analyzeDecodedText(raw);
+        if (!res) { showToast('Código inválido.', 'warning'); return; }
+        state.currentResult = res;
+        const existing = state.history.find(i => i.copyClean === res.copyClean);
+        state.currentHistoryId = existing ? existing.id : null;
+
+        const card = document.getElementById('result-card');
+        card.classList.remove('hidden');
+        const isPix = res.type === 'pix';
+        const isFin = res.type === 'boleto' || res.type === 'conta';
+
+        document.getElementById('res-icon-box').innerHTML = `<i data-lucide="${isPix ? 'qr-code' : isFin ? 'barcode' : 'file-text'}" class="w-6 h-6"></i>`;
+        document.getElementById('res-type-badge').textContent = res.typeLabel;
+        document.getElementById('res-type-badge').className = `px-2.5 py-0.5 rounded-full text-xs font-bold ${isPix ? 'bg-teal-100 text-teal-800' : 'bg-emerald-100 text-emerald-800'}`;
+        document.getElementById('res-title').textContent = res.title;
+
+        const validBadge = document.getElementById('res-valid-badge');
+        if (isPix || isFin) {
+          validBadge.classList.remove('hidden');
+          validBadge.textContent = res.isDvValid ? (isPix ? 'CRC16 OK' : 'DV Válido') : 'Atenção: DV/CRC inválido';
+          validBadge.className = res.isDvValid
+            ? 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700'
+            : 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700';
+        } else {
+          validBadge.classList.add('hidden');
+        }
+
+        const meta = [];
+        if (isFin) {
+          meta.push({ l: 'Valor', v: res.amount ? formatBRL(res.amount) : 'Em aberto', hi: Boolean(res.amount) });
+          meta.push({ l: 'Vencimento', v: res.dueDate ? formatDateBR(res.dueDate) : 'Não informado' });
+        } else if (isPix) {
+          meta.push({ l: 'Valor PIX', v: res.amount ? formatBRL(res.amount) : 'Valor livre', hi: Boolean(res.amount) });
+          meta.push({ l: 'Cidade', v: res.city || '—' });
+        }
+        document.getElementById('res-meta-grid').innerHTML = meta.map(m => `
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p class="text-[10px] font-bold uppercase text-slate-400">${escapeHtml(m.l)}</p>
+            <p class="text-sm font-extrabold mt-0.5 ${m.hi ? 'text-emerald-600' : ''}">${escapeHtml(m.v)}</p>
+          </div>
+        `).join('');
+
+        document.getElementById('res-code-label').textContent = res.codeLabel;
+        document.getElementById('res-code-length').textContent = `${res.copyClean.length} chars`;
+        document.getElementById('res-code-display').textContent = res.copyFormatted;
+        document.getElementById('btn-copy-primary-text').textContent = isPix ? 'Copiar PIX para Pagar' : 'Copiar para Pagar';
+        document.getElementById('btn-copy-secondary').classList.toggle('hidden', !isFin);
+        const urlBtn = document.getElementById('btn-open-url');
+        if (res.url) { urlBtn.href = res.url; urlBtn.classList.remove('hidden'); } else urlBtn.classList.add('hidden');
+        document.getElementById('res-nickname-input').value = existing ? existing.nickname : res.defaultNickname;
+        if (window.lucide) lucide.createIcons({ nodes: [card] });
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
+      function renderPixLog() {
+        const list = document.getElementById('pixlog-list');
+        const now = Date.now();
+        const todayItems = state.pixLog.filter(i => isSameDay(i.createdAt, now));
+        const todayPaidSum = todayItems.filter(i => i.status === 'paid').reduce((a, b) => a + (b.valorFloat || 0), 0);
+
+        document.getElementById('pixlog-today-total').textContent = formatBRL(todayPaidSum);
+        document.getElementById('pixlog-today-count').textContent = String(todayItems.length);
+        document.getElementById('btn-clear-pixlog').classList.toggle('hidden', state.pixLog.length === 0);
+
+        if (state.pixLog.length === 0) {
+          list.innerHTML = `<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">Nenhum PIX cobrado ainda. Os QR Codes gerados no balcão aparecerão aqui.</div>`;
+          return;
+        }
+
+        list.innerHTML = state.pixLog.map(item => {
+          const paid = item.status === 'paid';
+          return `
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col gap-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-px-action="toggle" data-id="${item.id}" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${paid ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}">
+                      ${paid ? '✓ Recebido' : '⏳ Aguardando'}
+                    </button>
+                    <span class="text-[11px] text-slate-400">${formatDateTimeBR(item.createdAt)}</span>
+                  </div>
+                  <p class="text-sm font-bold mt-1">${escapeHtml(item.nome)} ${item.txid && item.txid !== '***' ? `<span class="font-mono text-xs text-slate-400">(${escapeHtml(item.txid)})</span>` : ''}</p>
+                </div>
+                <p class="text-base font-extrabold tabular-nums ${paid ? 'text-emerald-600' : ''}">${item.valorFloat > 0 ? formatBRL(item.valorFloat) : 'Livre'}</p>
+              </div>
+              <div class="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button type="button" data-px-action="reopen" data-id="${item.id}" class="flex-1 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-bold">Abrir QR</button>
+                <button type="button" data-px-action="copy" data-id="${item.id}" class="flex-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Copiar</button>
+                <button type="button" data-px-action="del" data-id="${item.id}" class="px-2.5 py-1.5 rounded-xl text-rose-500 text-xs font-bold">✕</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderHistory() {
+        const pending = state.history.filter(i => i.status === 'pending');
+        const paid = state.history.filter(i => i.status === 'paid');
+        document.getElementById('hist-total-pending').textContent = formatBRL(pending.reduce((a, i) => a + (Number(i.amount) || 0), 0));
+        document.getElementById('hist-total-paid').textContent = formatBRL(paid.reduce((a, i) => a + (Number(i.amount) || 0), 0));
+        document.getElementById('hist-count-total').textContent = String(state.history.length);
+        document.getElementById('btn-clear-history').classList.toggle('hidden', state.history.length === 0);
+
+        document.querySelectorAll('.pending-badge').forEach(b => {
+          b.textContent = String(pending.length);
+          b.classList.toggle('hidden', pending.length === 0);
+        });
+
+        const q = state.historySearch.trim().toLowerCase();
+        const filtered = state.history.filter(i => {
+          if (state.historyFilter === 'pending' && i.status !== 'pending') return false;
+          if (state.historyFilter === 'paid' && i.status !== 'paid') return false;
+          if (q && !`${i.nickname} ${i.title}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const list = document.getElementById('history-list');
+        if (filtered.length === 0) {
+          list.innerHTML = `<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">Nenhuma conta salva.</div>`;
+          return;
+        }
+        list.innerHTML = filtered.map(item => {
+          const isPaid = item.status === 'paid';
+          return `
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm ${isPaid ? 'opacity-75' : ''}">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">${escapeHtml(item.typeLabel)}</span>
+                  <span class="text-[11px] text-slate-400 ml-1">${formatDateTimeBR(item.createdAt)}</span>
+                  <p class="text-sm font-bold mt-1">${escapeHtml(item.nickname || item.title)}</p>
+                  <p class="text-xs text-slate-500">${escapeHtml(item.title)}</p>
+                </div>
+                <p class="text-base font-extrabold tabular-nums ${isPaid ? 'line-through text-slate-400' : ''}">${item.amount ? formatBRL(item.amount) : '—'}</p>
+              </div>
+              <div class="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                <button type="button" data-action="copy" data-id="${item.id}" class="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Copiar</button>
+                <button type="button" data-action="toggle-status" data-id="${item.id}" class="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">${isPaid ? 'Pendente' : 'Marcar Pago'}</button>
+                <button type="button" data-action="delete" data-id="${item.id}" class="px-3 py-2 rounded-xl text-rose-500 text-xs font-bold">✕</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      /* =====================================================================
+         11. NAVEGAÇÃO, CALCULADORA E BACKUP
+         ===================================================================== */
+      function switchView(view) {
+        if (state.cameraActive && view !== 'scanner') stopLiveCamera();
+        state.activeView = view;
+        document.querySelectorAll('.view-section').forEach(s => s.classList.add('hidden'));
+        document.getElementById(`view-${view}`).classList.remove('hidden');
+
+        document.querySelectorAll('.nav-btn').forEach(b => {
+          const active = b.dataset.nav === view;
+          b.className = active
+            ? 'nav-btn px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm relative'
+            : 'nav-btn px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 transition text-slate-600 dark:text-slate-400 relative';
+        });
+        document.querySelectorAll('.nav-btn-mobile').forEach(b => {
+          const active = b.dataset.nav === view;
+          b.className = active
+            ? 'nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-bold transition text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 relative'
+            : 'nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-xs font-semibold transition text-slate-500 dark:text-slate-400 relative';
+        });
+      }
+
+      function updateSoundUI() {
+        document.getElementById('icon-sound-on').classList.toggle('hidden', !state.soundEnabled);
+        document.getElementById('icon-sound-off').classList.toggle('hidden', state.soundEnabled);
+      }
+
+      function evalCalc(expr) {
+        const safe = expr.replace(/[^0-9+\-*/.]/g, '');
+        if (!safe) return 0;
+        try {
+          const res = Function(`"use strict";return (${safe})`)();
+          return isFinite(res) && res >= 0 ? Math.round(res * 100) / 100 : 0;
+        } catch { return 0; }
+      }
+
+      function exportBackupJSON() {
+        const data = {
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          profiles: state.profiles,
+          presets: state.presets,
+          pixLog: state.pixLog,
+          history: state.history
+        };
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `backup-pagafacil-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Backup JSON exportado!', 'success');
+      }
+
+      /* =====================================================================
+         12. EVENTOS
+         ===================================================================== */
+      function bindEvents() {
+        document.getElementById('theme-toggle').onclick = () => {
+          const d = document.documentElement.classList.toggle('dark');
+          localStorage.setItem(KEYS.THEME, d ? 'dark' : 'light');
+        };
+        document.getElementById('sound-toggle').onclick = () => {
+          state.soundEnabled = !state.soundEnabled;
+          localStorage.setItem(KEYS.SOUND, state.soundEnabled ? 'on' : 'off');
+          updateSoundUI();
+          if (state.soundEnabled) playBeep(750, 0.08);
+        };
+        document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => switchView(b.dataset.nav));
+
+        document.getElementById('pix-tipo-chave').onchange = () => { updatePixKeyPlaceholder(); validateKeyUI(); saveStoreData(); };
+        document.getElementById('pix-chave').oninput = () => { validateKeyUI(); saveStoreData(); };
+        ['pix-nome', 'pix-cidade'].forEach(id => document.getElementById(id).onchange = saveStoreData);
+        document.getElementById('btn-clear-pix-valor').onclick = () => { const i = document.getElementById('pix-valor'); i.value = ''; i.focus(); };
+        document.getElementById('btn-gerar-pix').onclick = () => gerarPixBalcao(true);
+        document.getElementById('pix-valor').onkeydown = (e) => { if (e.key === 'Enter') gerarPixBalcao(true); };
+
+        document.querySelectorAll('.quick-val-btn').forEach(b => {
+          b.onclick = () => {
+            const cur = parseMoneyInput(document.getElementById('pix-valor').value);
+            const next = cur + parseFloat(b.dataset.addVal);
+            document.getElementById('pix-valor').value = next.toFixed(2).replace('.', ',');
+            playBeep(660, 0.05);
+          };
+        });
+
+        document.getElementById('btn-save-profile').onclick = () => {
+          const tipo = document.getElementById('pix-tipo-chave').value;
+          const chave = document.getElementById('pix-chave').value.trim();
+          const nome = document.getElementById('pix-nome').value.trim();
+          const cidade = document.getElementById('pix-cidade').value.trim();
+          if (!validateAndFormatPixKey(tipo, chave).valid || !nome || !cidade) {
+            showToast('Preencha uma chave válida, nome e cidade para salvar.', 'warning');
+            return;
+          }
+          state.profiles.push({ id: 'pr_' + Date.now(), tipo, chave, nome, cidade });
+          localStorage.setItem(KEYS.PROFILES, JSON.stringify(state.profiles));
+          renderProfiles();
+          showToast(`Perfil "${nome}" salvo!`, 'success');
+        };
+        document.getElementById('profiles-bar').onclick = (e) => {
+          const loadBtn = e.target.closest('[data-load-profile]');
+          if (loadBtn) {
+            const p = state.profiles.find(x => x.id === loadBtn.dataset.loadProfile);
+            if (p) {
+              document.getElementById('pix-tipo-chave').value = p.tipo;
+              document.getElementById('pix-chave').value = p.chave;
+              document.getElementById('pix-nome').value = p.nome;
+              document.getElementById('pix-cidade').value = p.cidade;
+              updatePixKeyPlaceholder(); validateKeyUI(); saveStoreData();
+              showToast(`Perfil "${p.nome}" ativado!`, 'info');
+            }
+          }
+          const delBtn = e.target.closest('[data-del-profile]');
+          if (delBtn) {
+            state.profiles = state.profiles.filter(x => x.id !== delBtn.dataset.delProfile);
+            localStorage.setItem(KEYS.PROFILES, JSON.stringify(state.profiles));
+            renderProfiles();
+          }
+        };
+
+        document.getElementById('btn-add-preset').onclick = () => {
+          const val = parseMoneyInput(document.getElementById('pix-valor').value);
+          if (val <= 0) { showToast('Digite um valor acima de R$ 0,00 primeiro.', 'warning'); return; }
+          const tx = document.getElementById('pix-txid').value.trim() || `Item ${state.presets.length + 1}`;
+          state.presets.push({ id: 'ps_' + Date.now(), label: tx, value: val });
+          localStorage.setItem(KEYS.PRESETS, JSON.stringify(state.presets));
+          renderPresets();
+          showToast('Atalho salvo!', 'success');
+        };
+        document.getElementById('presets-list').onclick = (e) => {
+          const useBtn = e.target.closest('[data-use-preset]');
+          if (useBtn) {
+            const p = state.presets.find(x => x.id === useBtn.dataset.usePreset);
+            if (p) {
+              document.getElementById('pix-valor').value = p.value.toFixed(2).replace('.', ',');
+              document.getElementById('pix-txid').value = p.label;
+              gerarPixBalcao(true);
+            }
+          }
+          const delBtn = e.target.closest('[data-del-preset]');
+          if (delBtn) {
+            state.presets = state.presets.filter(x => x.id !== delBtn.dataset.delPreset);
+            localStorage.setItem(KEYS.PRESETS, JSON.stringify(state.presets));
+            renderPresets();
+          }
+        };
+
+        document.getElementById('btn-copy-generated-pix').onclick = async () => {
+          if (await copyToClipboard(state.generatedPix.payload)) {
+            playBeep(820, 0.08);
+            showToast('PIX Copia e Cola copiado!', 'success');
+          }
+        };
+        document.getElementById('btn-whatsapp-pix').onclick = enviarWhatsAppPix;
+        document.getElementById('btn-imprimir-qr').onclick = imprimirQRBalcao;
+        document.getElementById('btn-compartilhar-qr').onclick = compartilharPlaquinhaPNG;
+        document.getElementById('btn-open-kiosk').onclick = openKioskMode;
+        document.getElementById('btn-kiosk-close').onclick = closeKioskMode;
+        document.getElementById('btn-kiosk-rotate').onclick = () => {
+          state.kioskRotated = !state.kioskRotated;
+          document.getElementById('kiosk-content').classList.toggle('rotate-180-smooth', state.kioskRotated);
+        };
+
+        document.getElementById('btn-open-calc').onclick = () => {
+          state.calc.expr = '';
+          document.getElementById('calc-expr').textContent = '';
+          document.getElementById('calc-display').textContent = '0';
+          document.getElementById('calc-modal').classList.replace('hidden', 'flex');
+        };
+        document.getElementById('btn-calc-close').onclick = () => document.getElementById('calc-modal').classList.replace('flex', 'hidden');
+        document.getElementById('calc-keys').onclick = (e) => {
+          const btn = e.target.closest('[data-k]');
+          if (!btn) return;
+          const k = btn.dataset.k;
+          if (k === 'C') state.calc.expr = '';
+          else if (k === 'BS') state.calc.expr = state.calc.expr.slice(0, -1);
+          else if (k === '=') state.calc.expr = String(evalCalc(state.calc.expr));
+          else state.calc.expr += k;
+          document.getElementById('calc-expr').textContent = state.calc.expr;
+          document.getElementById('calc-display').textContent = formatBRL(evalCalc(state.calc.expr));
+        };
+        document.getElementById('btn-calc-apply').onclick = () => {
+          const total = evalCalc(state.calc.expr);
+          if (total > 0) document.getElementById('pix-valor').value = total.toFixed(2).replace('.', ',');
+          document.getElementById('calc-modal').classList.replace('flex', 'hidden');
+        };
+
+        const setMode = (m) => {
+          if (m !== 'camera') stopLiveCamera();
+          document.getElementById('panel-upload').classList.toggle('hidden', m === 'camera');
+          document.getElementById('panel-camera').classList.toggle('hidden', m !== 'camera');
+        };
+        document.getElementById('btn-mode-upload').onclick = () => setMode('upload');
+        document.getElementById('btn-mode-camera').onclick = () => setMode('camera');
+        document.getElementById('btn-mode-paste').onclick = async () => {
+          setMode('paste');
+          try {
+            const items = await navigator.clipboard.read();
+            for (const it of items) {
+              const t = it.types.find(x => x.startsWith('image/'));
+              if (t) { loadImageIntoEditor(await it.getType(t)); return; }
+            }
+          } catch {}
+          showToast('Use Ctrl+V ou escolha da galeria.', 'info');
+        };
+
+        const fileInput = document.getElementById('file-input');
+        document.getElementById('btn-trigger-file').onclick = (e) => { e.stopPropagation(); fileInput.click(); };
+        document.getElementById('dropzone').onclick = () => fileInput.click();
+        fileInput.onchange = (e) => { if (e.target.files[0]) loadImageIntoEditor(e.target.files[0]); fileInput.value = ''; };
+        document.getElementById('btn-toggle-camera').onclick = () => state.cameraActive ? stopLiveCamera() : startLiveCamera();
+        document.getElementById('btn-switch-camera').onclick = async () => {
+          state.currentCameraIndex = (state.currentCameraIndex + 1) % state.camerasList.length;
+          await stopLiveCamera(); await startLiveCamera();
+        };
+
+        document.getElementById('btn-rotate-left').onclick = () => { state.editor.rotation = (state.editor.rotation + 270) % 360; rebuildProcessedPreview(); };
+        document.getElementById('btn-rotate-right').onclick = () => { state.editor.rotation = (state.editor.rotation + 90) % 360; rebuildProcessedPreview(); };
+        document.getElementById('btn-toggle-contrast').onclick = () => { state.editor.highContrast = !state.editor.highContrast; rebuildProcessedPreview(); };
+        document.getElementById('btn-reset-crop').onclick = () => { state.editor.crop = { x: 0.03, y: 0.03, w: 0.94, h: 0.94 }; drawCropOverlay(); };
+        document.getElementById('btn-close-editor').onclick = () => { state.editor.image = null; document.getElementById('image-editor-card').classList.add('hidden'); };
+        document.getElementById('btn-scan-canvas').onclick = () => runScanFromEditor(false);
+        document.getElementById('btn-clear-result').onclick = () => document.getElementById('result-card').classList.add('hidden');
+        document.getElementById('btn-analyze-manual').onclick = () => handleSuccessfulDecode(document.getElementById('manual-code-input').value);
+        document.getElementById('btn-copy-primary').onclick = async () => {
+          if (state.currentResult && await copyToClipboard(state.currentResult.copyClean)) showToast('Copiado!', 'success');
+        };
+        document.getElementById('btn-copy-secondary').onclick = async () => {
+          if (state.currentResult && await copyToClipboard(state.currentResult.copyFormatted)) showToast('Formatado copiado!', 'success');
+        };
+        document.getElementById('btn-save-history').onclick = () => {
+          if (!state.currentResult) return;
+          const nick = document.getElementById('res-nickname-input').value.trim() || state.currentResult.defaultNickname;
+          state.history.unshift({ id: 'pf_' + Date.now(), createdAt: Date.now(), status: 'pending', nickname: nick, ...state.currentResult });
+          localStorage.setItem(KEYS.HISTORY, JSON.stringify(state.history));
+          renderHistory();
+          showToast('Salvo no histórico!', 'success');
+        };
+
+        document.querySelectorAll('.hist-tab-btn').forEach(b => {
+          b.onclick = () => {
+            state.histTab = b.dataset.histTab;
+            document.getElementById('hist-panel-pixlog').classList.toggle('hidden', state.histTab !== 'pixlog');
+            document.getElementById('hist-panel-bills').classList.toggle('hidden', state.histTab !== 'bills');
+            document.querySelectorAll('.hist-tab-btn').forEach(x => {
+              const a = x.dataset.histTab === state.histTab;
+              x.className = a
+                ? 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                : 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400';
+            });
+          };
+        });
+
+        document.getElementById('pixlog-list').onclick = async (e) => {
+          const btn = e.target.closest('[data-px-action]');
+          if (!btn) return;
+          const item = state.pixLog.find(x => x.id === btn.dataset.id);
+          if (!item) return;
+          if (btn.dataset.pxAction === 'toggle') {
+            item.status = item.status === 'paid' ? 'pending' : 'paid';
+            localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog));
+            renderPixLog();
+            if (item.status === 'paid') playBeep(1100, 0.12);
+          } else if (btn.dataset.pxAction === 'copy') {
+            if (await copyToClipboard(item.payload)) showToast('PIX copiado!', 'success');
+          } else if (btn.dataset.pxAction === 'reopen') {
+            state.generatedPix = { ...item };
+            renderGeneratedPixPanel();
+            switchView('pix');
+          } else if (btn.dataset.pxAction === 'del') {
+            state.pixLog = state.pixLog.filter(x => x.id !== item.id);
+            localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog));
+            renderPixLog();
+          }
+        };
+
+        document.getElementById('btn-clear-pixlog').onclick = async () => {
+          if (await showConfirm('Limpar cobranças PIX?', 'Isso removerá todo o histórico de PIX gerados.')) {
+            state.pixLog = []; localStorage.setItem(KEYS.PIXLOG, '[]'); renderPixLog();
+          }
+        };
+
+        document.getElementById('history-search').oninput = (e) => { state.historySearch = e.target.value; renderHistory(); };
+        document.querySelectorAll('.hist-filter-btn').forEach(b => {
+          b.onclick = () => {
+            state.historyFilter = b.dataset.filter;
+            document.querySelectorAll('.hist-filter-btn').forEach(x => {
+              x.className = x.dataset.filter === state.historyFilter
+                ? 'hist-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 shadow-sm'
+                : 'hist-filter-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-500';
+            });
+            renderHistory();
+          };
+        });
+        document.getElementById('history-list').onclick = async (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const item = state.history.find(x => x.id === btn.dataset.id);
+          if (!item) return;
+          if (btn.dataset.action === 'copy') { if (await copyToClipboard(item.copyClean)) showToast('Copiado!', 'success'); }
+          else if (btn.dataset.action === 'toggle-status') {
+            item.status = item.status === 'paid' ? 'pending' : 'paid';
+            localStorage.setItem(KEYS.HISTORY, JSON.stringify(state.history));
+            renderHistory();
+          } else if (btn.dataset.action === 'delete') {
+            state.history = state.history.filter(x => x.id !== item.id);
+            localStorage.setItem(KEYS.HISTORY, JSON.stringify(state.history));
+            renderHistory();
+          }
+        };
+        document.getElementById('btn-clear-history').onclick = async () => {
+          if (await showConfirm('Limpar contas?', 'Todas as contas salvas serão apagadas.')) {
+            state.history = []; localStorage.setItem(KEYS.HISTORY, '[]'); renderHistory();
+          }
+        };
+
+        document.getElementById('btn-export-backup').onclick = exportBackupJSON;
+        const bInput = document.getElementById('backup-file-input');
+        document.getElementById('btn-import-backup').onclick = () => bInput.click();
+        bInput.onchange = (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const d = JSON.parse(reader.result);
+              if (Array.isArray(d.profiles)) { state.profiles = d.profiles; localStorage.setItem(KEYS.PROFILES, JSON.stringify(d.profiles)); }
+              if (Array.isArray(d.presets)) { state.presets = d.presets; localStorage.setItem(KEYS.PRESETS, JSON.stringify(d.presets)); }
+              if (Array.isArray(d.pixLog)) { state.pixLog = d.pixLog; localStorage.setItem(KEYS.PIXLOG, JSON.stringify(d.pixLog)); }
+              if (Array.isArray(d.history)) { state.history = d.history; localStorage.setItem(KEYS.HISTORY, JSON.stringify(d.history)); }
+              renderProfiles(); renderPresets(); renderPixLog(); renderHistory();
+              showToast('Backup restaurado com sucesso!', 'success');
+            } catch { showToast('Arquivo de backup inválido.', 'error'); }
+          };
+          reader.readAsText(f);
+          bInput.value = '';
+        };
+      }
+
+      window.addEventListener('DOMContentLoaded', () => {
+        if (localStorage.getItem(KEYS.THEME) === 'dark') document.documentElement.classList.add('dark');
+        loadAllStorage();
+        bindEvents();
+        renderProfiles();
+        renderPresets();
+        renderPixLog();
+        renderHistory();
+        switchView('pix');
+        if (window.lucide) lucide.createIcons();
+      });
+    })();
+  </script>
+</body>
+</html>
