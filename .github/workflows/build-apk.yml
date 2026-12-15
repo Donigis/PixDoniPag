@@ -1,0 +1,60 @@
+name: Build APK PagaFácil PIX
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configurar Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Baixar bibliotecas para modo 100% Offline no APK
+        run: |
+          mkdir -p www/vendor
+          curl -fsSL "https://cdn.tailwindcss.com" -o www/vendor/tailwindcss.js
+          curl -fsSL "https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" -o www/vendor/lucide.min.js
+          curl -fsSL "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" -o www/vendor/jsQR.min.js
+          curl -fsSL "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" -o www/vendor/html5-qrcode.min.js
+          curl -fsSL "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" -o www/vendor/qrcode.min.js
+
+      - name: Instalar dependências do Capacitor
+        run: npm install
+
+      - name: Criar projeto Android e sincronizar assets
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Configurar permissões de Câmera e Vibração no AndroidManifest
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i '/<application/i \    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.VIBRATE" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />' "$MANIFEST"
+
+      - name: Compilar APK Debug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Publicar APK para Download
+        uses: actions/upload-artifact@v4
+        with:
+          name: PagaFacil-PIX-Balcao-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
