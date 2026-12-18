@@ -41,6 +41,16 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      # --- ÚNICA PARTE NOVA ADICIONADA ---
+      - name: Aplicar ícone personalizado no APK
+        run: |
+          if [ -f "assets/icon-only.png" ]; then
+            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#059669' --iconBackgroundColorDark '#059669'
+          else
+            echo "Aviso: assets/icon-only.png não encontrado."
+          fi
+      # ------------------------------------
+
       - name: Configurar permissões de Câmera e Vibração no AndroidManifest
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -54,6 +64,10 @@ jobs:
 
       - name: Publicar APK para Download
         uses: actions/upload-artifact@v4
+        with:
+          name: PagaFacil-PIX-Balcao-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
         with:
           name: PagaFacil-PIX-Balcao-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
