@@ -41,15 +41,38 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      # --- ÚNICA PARTE NOVA ADICIONADA ---
       - name: Aplicar ícone personalizado no APK
         run: |
-          if [ -f "assets/icon-only.png" ]; then
-            npx --yes @capacitor/assets generate --android --iconBackgroundColor '#059669' --iconBackgroundColorDark '#059669'
-          else
-            echo "Aviso: assets/icon-only.png não encontrado."
+          if [ ! -f "assets/icon-only.png" ]; then
+            echo "ERRO: assets/icon-only.png não encontrado no repositório!"
+            exit 1
           fi
-      # ------------------------------------
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          python3 - << 'EOF'
+          import os
+          from PIL import Image
+
+          img = Image.open("assets/icon-only.png").convert("RGBA")
+          resample = getattr(Image, "Resampling", Image).LANCZOS
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res_dir = "android/app/src/main/res"
+          for folder, size in sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = img.resize((size, size), resample)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+              resized.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+              resized.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+          print("Icones PNG aplicados com sucesso em todas as pastas mipmap!")
+          EOF
 
       - name: Configurar permissões de Câmera e Vibração no AndroidManifest
         run: |
