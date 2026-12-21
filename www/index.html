@@ -26,11 +26,12 @@
     }
     applyTailwindConfig();
     window.addEventListener('DOMContentLoaded', applyTailwindConfig);
+    // No navegador as bibliotecas podem chegar depois do DOMContentLoaded (via CDN)
+    window.addEventListener('load', applyTailwindConfig);
   </script>
   <script src="vendor/lucide.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js';document.head.appendChild(s);"></script>
   <script src="vendor/jsQR.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';document.head.appendChild(s);"></script>
   <script src="vendor/html5-qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';document.head.appendChild(s);"></script>
-  <script src="vendor/qrcode.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';document.head.appendChild(s);"></script>
 
   <style>
     body {
@@ -51,14 +52,15 @@
     }
     #live-camera-reader__scan_region { background: transparent !important; }
     #live-camera-reader__dashboard { display: none !important; }
-    #pix-qrcode-box img, #pix-qrcode-box canvas,
-    #kiosk-qr-box img, #kiosk-qr-box canvas {
+    .qr-canvas {
       margin: 0 auto;
-      border-radius: 0.75rem;
       display: block;
       max-width: 100%;
-      height: auto !important;
+      height: auto;
     }
+    #kiosk-qr-box .qr-canvas { width: min(78vw, 48vh, 420px) !important; }
+    #res-barcode-box canvas { display: block; width: 100%; height: 84px; }
+    #barcode-modal-box canvas { display: block; }
     .rotate-180-smooth {
       transform: rotate(180deg);
     }
@@ -67,6 +69,7 @@
     #print-area { display: none; }
     @media print {
       @page { margin: 0.5cm; }
+      html, body { background: #fff !important; min-height: 0 !important; }
       body > *:not(#print-area) { display: none !important; }
       #print-area {
         display: flex !important;
@@ -84,6 +87,15 @@
       #print-area.thermal-58 { width: 54mm; margin: 0 auto; }
       #print-area.thermal-80 { width: 74mm; margin: 0 auto; }
       #print-area img { image-rendering: pixelated; object-fit: contain; }
+      #print-area.carne-print { display: block !important; }
+      #print-area.carne-print img {
+        display: block;
+        width: 195mm;
+        margin: 0 auto;
+        image-rendering: auto;
+        break-after: page;
+      }
+      #print-area.carne-print img:last-child { break-after: auto; }
     }
   </style>
 </head>
@@ -131,22 +143,110 @@
     </div>
 
     <div id="kiosk-content" class="flex-1 flex flex-col items-center justify-center text-center transition-transform duration-300 w-full max-w-md py-4">
-      <div class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold uppercase tracking-wider mb-2">
+      <div id="kiosk-badge" class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold uppercase tracking-wider mb-2">
         Pague com PIX
       </div>
-      <h2 id="kiosk-store-name" class="text-2xl font-extrabold text-slate-900 tracking-tight">NOME DA LOJA</h2>
-      <p id="kiosk-store-city" class="text-xs font-semibold text-slate-500 mb-4">CIDADE</p>
+      <h2 id="kiosk-store-name" class="text-2xl font-extrabold text-slate-900 tracking-tight break-words max-w-full">NOME DA LOJA</h2>
+      <p id="kiosk-store-city" class="text-xs font-semibold text-slate-500 mb-3">CIDADE</p>
 
-      <div class="p-4 rounded-3xl bg-white border-2 border-slate-200 shadow-lg">
-        <div id="kiosk-qr-box" class="flex items-center justify-center min-w-[260px] min-h-[260px]"></div>
+      <div class="p-3 rounded-3xl bg-white border-2 border-slate-200 shadow-lg">
+        <div id="kiosk-qr-box" class="flex items-center justify-center"></div>
       </div>
 
-      <p class="text-xs font-bold uppercase tracking-wider text-slate-400 mt-5">Valor a pagar</p>
-      <p id="kiosk-value" class="text-4xl font-extrabold text-emerald-600 tabular-nums mt-0.5">Valor livre</p>
+      <div id="kiosk-value-wrap">
+        <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4">Valor a pagar</p>
+        <p id="kiosk-value" class="text-4xl font-extrabold text-emerald-600 tabular-nums mt-0.5">Valor livre</p>
+      </div>
       <p id="kiosk-txid" class="text-xs font-mono text-slate-500 mt-1 hidden"></p>
     </div>
 
-    <p class="text-[11px] text-slate-400 font-medium">Aponte a câmera do app do seu banco para o QR Code</p>
+    <div class="w-full max-w-md space-y-2">
+      <!-- Navegação entre as partes de uma conta dividida -->
+      <div id="kiosk-seq-nav" class="hidden items-center justify-between gap-2">
+        <button id="btn-kiosk-prev" type="button" aria-label="Pessoa anterior" class="w-12 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 inline-flex items-center justify-center disabled:opacity-30">
+          <i data-lucide="chevron-left" class="w-5 h-5"></i>
+        </button>
+        <p id="kiosk-seq-label" class="text-sm font-extrabold text-slate-800 text-center tabular-nums"></p>
+        <button id="btn-kiosk-next" type="button" aria-label="Próxima pessoa" class="w-12 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 inline-flex items-center justify-center disabled:opacity-30">
+          <i data-lucide="chevron-right" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <button id="btn-kiosk-paid" type="button" class="hidden w-full py-3 rounded-2xl text-sm font-bold"></button>
+      <p class="text-[11px] text-slate-500 font-medium text-center">Aponte a câmera do app do seu banco para o QR Code</p>
+    </div>
+  </div>
+
+  <!-- Modal Código de Barras em Tela Cheia -->
+  <div id="barcode-modal" class="fixed inset-0 z-50 hidden bg-white text-slate-900 flex-col items-center p-4 select-none">
+    <div class="w-full flex items-center justify-between gap-2">
+      <p id="barcode-modal-title" class="text-sm font-extrabold truncate"></p>
+      <button id="btn-barcode-close" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0">
+        <i data-lucide="x" class="w-4 h-4"></i> Fechar
+      </button>
+    </div>
+    <div id="barcode-modal-box" class="flex-1 w-full flex items-center justify-center overflow-hidden"></div>
+    <p class="text-[11px] text-slate-500 font-medium text-center">Aumente o brilho da tela e aponte o leitor do banco, lotérica ou outro celular</p>
+  </div>
+
+  <!-- Modal Dividir a Conta -->
+  <div id="split-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-extrabold flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-emerald-500"></i> Dividir a conta</h3>
+        <button type="button" data-close-modal="split-modal" aria-label="Fechar" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="space-y-1">
+        <label for="split-total" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Valor total (R$)</label>
+        <input id="split-total" type="text" inputmode="decimal" placeholder="0,00" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xl font-extrabold tabular-nums focus:outline-none focus:border-emerald-500" />
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm font-bold">Quantas pessoas?</span>
+        <div class="inline-flex items-center gap-2">
+          <button type="button" data-step="split-people" data-delta="-1" aria-label="Menos pessoas" class="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-lg font-extrabold">−</button>
+          <input id="split-people" type="text" inputmode="numeric" value="2" data-min="2" data-max="30" aria-label="Quantidade de pessoas" class="w-12 text-center bg-transparent text-xl font-extrabold tabular-nums focus:outline-none" />
+          <button type="button" data-step="split-people" data-delta="1" aria-label="Mais pessoas" class="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-lg font-extrabold">+</button>
+        </div>
+      </div>
+      <label class="flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+        <input id="split-tip" type="checkbox" class="w-4 h-4 rounded accent-emerald-600" /> Somar 10% de serviço
+      </label>
+      <div id="split-preview" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-sm text-emerald-900 dark:text-emerald-200"></div>
+      <button id="btn-split-go" type="button" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">Gerar um QR para cada pessoa</button>
+    </div>
+  </div>
+
+  <!-- Modal Carnê PIX -->
+  <div id="carne-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4 max-h-full overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-extrabold flex items-center gap-2"><i data-lucide="calendar-days" class="w-4 h-4 text-emerald-500"></i> Carnê PIX</h3>
+        <button type="button" data-close-modal="carne-modal" aria-label="Fechar" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="space-y-1">
+        <label for="carne-cliente" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Nome do cliente</label>
+        <input id="carne-cliente" type="text" maxlength="40" placeholder="Ex: Maria da padaria" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="space-y-1">
+          <label for="carne-total" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Valor total (R$)</label>
+          <input id="carne-total" type="text" inputmode="decimal" placeholder="0,00" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-extrabold tabular-nums focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div class="space-y-1">
+          <label for="carne-venc" class="block text-xs font-bold text-slate-600 dark:text-slate-300">1º vencimento</label>
+          <input id="carne-venc" type="date" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm font-bold">Parcelas</span>
+        <div class="inline-flex items-center gap-2">
+          <button type="button" data-step="carne-parcelas" data-delta="-1" aria-label="Menos parcelas" class="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-lg font-extrabold">−</button>
+          <input id="carne-parcelas" type="text" inputmode="numeric" value="3" data-min="1" data-max="24" aria-label="Quantidade de parcelas" class="w-12 text-center bg-transparent text-xl font-extrabold tabular-nums focus:outline-none" />
+          <button type="button" data-step="carne-parcelas" data-delta="1" aria-label="Mais parcelas" class="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-lg font-extrabold">+</button>
+        </div>
+      </div>
+      <div id="carne-preview" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-sm text-emerald-900 dark:text-emerald-200"></div>
+      <button id="btn-carne-go" type="button" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">Criar carnê</button>
+    </div>
   </div>
 
   <!-- Modal Calculadora de Balcão -->
@@ -252,6 +352,58 @@
         <!-- Coluna Esquerda: Formulário + Perfis + Atalhos -->
         <div class="lg:col-span-7 space-y-4">
 
+          <!-- Escolha: cobrar pela chave ou colar código do banco -->
+          <div class="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-slate-800/90" role="tablist" aria-label="Como gerar o QR Code">
+            <button id="btn-pix-mode-key" type="button" role="tab" data-pix-mode="key" class="pix-mode-btn"></button>
+            <button id="btn-pix-mode-emv" type="button" role="tab" data-pix-mode="emv" class="pix-mode-btn"></button>
+          </div>
+
+          <!-- MODO: COLAR CÓDIGO DO BANCO -->
+          <div id="pix-panel-emv" class="hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
+            <div>
+              <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">Cole o código, saia com o QR Code</h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Aceita PIX Copia e Cola com várias linhas, a mensagem inteira do WhatsApp ou a linha digitável de um boleto.</p>
+            </div>
+
+            <div class="space-y-2">
+              <label for="emv-input" class="sr-only">Código do banco</label>
+              <textarea id="emv-input" rows="5" spellcheck="false" autocomplete="off" placeholder="00020101021226...&#10;(pode colar tudo, mesmo com texto antes e depois)"
+                class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border-2 border-slate-200 dark:border-slate-800 font-mono text-xs sm:text-sm leading-relaxed resize-y focus:outline-none focus:border-emerald-500"></textarea>
+              <div class="flex items-center gap-2">
+                <button id="btn-emv-paste" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5">
+                  <i data-lucide="clipboard-paste" class="w-4 h-4"></i> Colar
+                </button>
+                <button id="btn-emv-clear" type="button" class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold">Limpar</button>
+              </div>
+              <p id="emv-status" class="text-sm font-bold text-slate-500 dark:text-slate-400" aria-live="polite">Aguardando o código</p>
+            </div>
+
+            <div id="emv-raiox" class="hidden"></div>
+
+            <div id="emv-valor-wrap" class="hidden space-y-1">
+              <label for="emv-valor" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Este código veio sem valor. Quer colocar um? (opcional)</label>
+              <div class="relative">
+                <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-extrabold text-emerald-600 dark:text-emerald-400">R$</span>
+                <input id="emv-valor" type="text" inputmode="decimal" placeholder="0,00" class="w-full pl-11 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-lg font-extrabold tabular-nums focus:outline-none focus:border-emerald-500" />
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <label for="emv-titulo" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Título na plaquinha (opcional)</label>
+              <input id="emv-titulo" type="text" maxlength="40" placeholder="Vazio = usa o nome que está dentro do código" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+
+            <button id="btn-emv-go" type="button" class="w-full py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base shadow-lg shadow-emerald-600/20 transition flex items-center justify-center gap-2">
+              <i data-lucide="qr-code" class="w-5 h-5"></i> <span id="btn-emv-go-text">Gerar QR Code</span>
+            </button>
+            <button id="btn-emv-save" type="button" class="hidden w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold items-center justify-center gap-1.5">
+              <i data-lucide="bookmark-plus" class="w-4 h-4"></i> Guardar em Contas para pagar depois
+            </button>
+          </div>
+
+          <!-- MODO: COBRAR PELA CHAVE -->
+          <div id="pix-panel-key" class="space-y-4">
+
           <!-- Barra de Múltiplos Perfis PIX -->
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-2.5">
             <div class="flex items-center justify-between gap-2">
@@ -259,7 +411,7 @@
                 <i data-lucide="users" class="w-3.5 h-3.5 text-emerald-500"></i> Chaves / Perfis Salvos
               </span>
               <button id="btn-save-profile" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 transition inline-flex items-center gap-1">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Salvar Chave Atual
+                <i data-lucide="plus" class="w-3.5 h-3.5 shrink-0"></i> Salvar Chave<span class="hidden sm:inline">&nbsp;Atual</span>
               </button>
             </div>
             <div id="profiles-bar" class="flex flex-wrap gap-2"></div>
@@ -309,6 +461,14 @@
                 <button type="button" data-add-val="20" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 20</button>
                 <button type="button" data-add-val="50" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 50</button>
                 <button type="button" data-add-val="100" class="quick-val-btn px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100">+R$ 100</button>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button id="btn-open-split" type="button" class="py-2.5 px-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950 inline-flex items-center justify-center gap-1.5">
+                  <i data-lucide="users" class="w-4 h-4 shrink-0"></i> Dividir conta
+                </button>
+                <button id="btn-open-carne" type="button" class="py-2.5 px-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950 inline-flex items-center justify-center gap-1.5">
+                  <i data-lucide="calendar-days" class="w-4 h-4"></i> Fazer carnê
+                </button>
               </div>
             </div>
 
@@ -380,6 +540,7 @@
             </div>
             <div id="presets-list" class="flex flex-wrap gap-2"></div>
           </div>
+          </div><!-- /pix-panel-key -->
         </div>
 
         <!-- Coluna Direita: Plaquinha Gerada -->
@@ -390,7 +551,7 @@
             </div>
             <h3 class="text-base font-bold text-slate-800 dark:text-slate-200">Seu QR Code aparecerá aqui</h3>
             <p class="text-xs text-slate-500 dark:text-slate-400">
-              Preencha a chave PIX e toque em <strong>Gerar QR Code PIX</strong>.
+              Gere pela sua chave PIX ou use <strong>Colar código do banco</strong>.
             </p>
           </div>
 
@@ -399,7 +560,7 @@
             <div class="bg-white dark:bg-slate-900 border-2 border-emerald-500/40 rounded-3xl p-5 shadow-md text-center space-y-4">
               <div class="flex items-center justify-between">
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold uppercase">
-                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Pague com PIX
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> <span id="pix-plaque-badge">Pague com PIX</span>
                 </span>
                 <button id="btn-open-kiosk" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
                   <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> Tela Cheia
@@ -411,11 +572,11 @@
                 <p id="pix-plaque-city" class="text-xs font-medium text-slate-500 dark:text-slate-400">CIDADE</p>
               </div>
 
-              <div class="inline-block p-4 rounded-2xl bg-white border border-slate-200 shadow-inner">
-                <div id="pix-qrcode-box" class="flex justify-center items-center min-w-[230px] min-h-[230px]"></div>
+              <div class="inline-block p-3 rounded-2xl bg-white border border-slate-200 shadow-inner">
+                <div id="pix-qrcode-box" class="flex justify-center items-center"></div>
               </div>
 
-              <div>
+              <div id="pix-plaque-value-wrap">
                 <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Valor a pagar</p>
                 <p id="pix-plaque-value" class="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">Valor livre</p>
                 <p id="pix-plaque-txid" class="text-[11px] font-mono text-slate-400 mt-0.5 hidden"></p>
@@ -425,8 +586,8 @@
             <!-- Copia e Cola + WhatsApp -->
             <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">PIX Copia e Cola</span>
-                <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">CRC16 Válido</span>
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Copia e Cola</span>
+                <span id="pix-crc-badge" class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">CRC16 Válido</span>
               </div>
               <p id="pix-payload-text" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 break-all max-h-20 overflow-y-auto select-all"></p>
               <div class="grid grid-cols-2 gap-2">
@@ -587,6 +748,8 @@
 
         <div id="res-meta-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
 
+        <div id="res-raiox"></div>
+
         <div class="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 space-y-1.5">
           <div class="flex items-center justify-between text-[11px]">
             <span id="res-code-label" class="font-bold uppercase tracking-wider text-slate-500"></span>
@@ -595,11 +758,29 @@
           <p id="res-code-display" class="font-mono text-xs sm:text-sm font-semibold break-all select-all"></p>
         </div>
 
+        <!-- QR Code gerado a partir do PIX Copia e Cola -->
+        <div id="res-pix-qr-wrapper" class="hidden flex-col items-center gap-2 p-4 rounded-2xl bg-white border border-slate-200 shadow-inner">
+          <div id="res-pix-qrcode-box" class="flex justify-center items-center"></div>
+          <p class="text-[11px] font-medium text-slate-500">Aponte a câmera do app do banco para pagar</p>
+        </div>
+
+        <!-- Código de barras desenhado a partir da linha digitável -->
+        <button id="res-barcode-wrapper" type="button" class="hidden w-full p-4 rounded-2xl bg-white border border-slate-200 shadow-inner text-center">
+          <span id="res-barcode-box" class="block"></span>
+          <span class="mt-2 text-[11px] font-bold text-slate-600 inline-flex items-center gap-1"><i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> Toque para abrir em tela cheia e passar no leitor</span>
+        </button>
+
         <div class="space-y-2">
           <button id="btn-copy-primary" type="button" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md">
             <i data-lucide="copy" class="w-5 h-5"></i> <span id="btn-copy-primary-text">Copiar para Pagar</span>
           </button>
           <div class="flex gap-2">
+            <button id="btn-show-res-qr" type="button" class="hidden flex-1 py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="printer" class="w-4 h-4"></i> Plaquinha / Imprimir
+            </button>
+            <button id="btn-res-qr-kiosk" type="button" class="hidden flex-1 py-2.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="maximize-2" class="w-4 h-4"></i> Tela Cheia
+            </button>
             <button id="btn-copy-secondary" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5">
               <i data-lucide="hash" class="w-4 h-4"></i> Copiar Formatado
             </button>
@@ -619,7 +800,7 @@
       </div>
 
       <!-- Entrada Manual -->
-      <details class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm group">
+      <details open class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm group">
         <summary class="flex items-center justify-between p-4 cursor-pointer list-none select-none">
           <div class="flex items-center gap-2.5">
             <div class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center"><i data-lucide="keyboard" class="w-4 h-4"></i></div>
@@ -654,6 +835,9 @@
           <button data-hist-tab="bills" type="button" class="hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400">
             Contas / Boletos
           </button>
+          <button data-hist-tab="carnes" type="button" class="hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400">
+            Carnês
+          </button>
         </div>
 
         <div class="flex items-center gap-1.5">
@@ -677,6 +861,23 @@
           <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
             <p class="text-xs font-medium text-slate-500">Cobranças Hoje</p>
             <p id="pixlog-today-count" class="text-2xl font-extrabold mt-1 tabular-nums">0</p>
+          </div>
+        </div>
+
+        <!-- Últimos 7 dias + Fechamento -->
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+          <div class="flex items-baseline justify-between gap-2">
+            <h3 class="text-sm font-bold">Recebido nos últimos 7 dias</h3>
+            <p id="week-total" class="text-sm font-extrabold tabular-nums"></p>
+          </div>
+          <div id="week-chart"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-fechamento-zap" type="button" class="py-2.5 px-3 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="message-circle" class="w-4 h-4 shrink-0"></i> <span><span class="hidden sm:inline">Enviar fechamento</span><span class="sm:hidden">Fechamento</span></span>
+            </button>
+            <button id="btn-export-csv" type="button" class="py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600"></i> Planilha Excel
+            </button>
           </div>
         </div>
 
@@ -721,7 +922,26 @@
           </div>
         </div>
 
+        <div id="bills-alert" class="hidden p-3 rounded-xl text-sm font-bold"></div>
         <div id="history-list" class="space-y-3"></div>
+      </div>
+
+      <!-- SUB-ABA C: CARNÊS PIX -->
+      <div id="hist-panel-carnes" class="hidden space-y-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-slate-900 dark:bg-emerald-950/90 rounded-2xl p-4 text-white">
+            <p class="text-xs text-slate-300">A receber dos carnês</p>
+            <p id="carnes-open-total" class="text-2xl font-extrabold mt-1 tabular-nums">R$ 0,00</p>
+          </div>
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-500 dark:text-slate-400">Parcelas atrasadas</p>
+            <p id="carnes-late-count" class="text-2xl font-extrabold mt-1 tabular-nums">0</p>
+          </div>
+        </div>
+        <button id="btn-new-carne" type="button" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5">
+          <i data-lucide="plus" class="w-4 h-4"></i> Novo carnê
+        </button>
+        <div id="carnes-list" class="space-y-3"></div>
       </div>
     </section>
   </main>
@@ -785,8 +1005,25 @@
         PRESETS: 'pagafacil_pro_presets_v2',
         STORE: 'pagafacil_pro_store_v2',
         THEME: 'pagafacil_pro_theme_v2',
-        SOUND: 'pagafacil_pro_sound_v2'
+        SOUND: 'pagafacil_pro_sound_v2',
+        CARNES: 'pagafacil_pro_carnes_v1'
       };
+
+      // Domínios oficiais usados para reconhecer o banco em um PIX dinâmico
+      const PSP_DOMAINS = {
+        'santander.com.br': 'Santander', 'bb.com.br': 'Banco do Brasil', 'bradesco.com.br': 'Bradesco',
+        'itau.com.br': 'Itaú', 'caixa.gov.br': 'Caixa', 'bancointer.com.br': 'Banco Inter', 'inter.co': 'Banco Inter',
+        'nubank.com.br': 'Nubank', 'mercadopago.com': 'Mercado Pago', 'mercadopago.com.br': 'Mercado Pago',
+        'gerencianet.com.br': 'Efí', 'efipay.com.br': 'Efí', 'stone.com.br': 'Stone', 'pagseguro.com.br': 'PagBank',
+        'pagseguro.uol.com.br': 'PagBank', 'pagbank.com.br': 'PagBank', 'sicredi.com.br': 'Sicredi',
+        'sicoob.com.br': 'Sicoob', 'safra.com.br': 'Safra', 'picpay.com': 'PicPay', 'asaas.com': 'Asaas',
+        'cora.com.br': 'Cora', 'c6bank.com.br': 'C6 Bank', 'btgpactual.com': 'BTG Pactual', 'banrisul.com.br': 'Banrisul',
+        'iugu.com': 'Iugu', 'starkbank.com': 'Stark Bank', 'starkinfra.com': 'Stark Bank', 'celcoin.com.br': 'Celcoin',
+        'openpix.com.br': 'OpenPix', 'woovi.com': 'Woovi', 'ebanx.com': 'EBANX', 'cielo.com.br': 'Cielo', 'getnet.com.br': 'Getnet'
+      };
+
+      const PIXLOG_MAX = 1000;
+      const PIXLOG_PAGE = 40;
 
       const state = {
         activeView: 'pix',
@@ -808,6 +1045,12 @@
         currentCameraIndex: 0,
         wakeLock: null,
         kioskRotated: false,
+        kiosk: { items: [], idx: 0 },
+        pixMode: 'key',
+        emvResult: null,
+        carnes: [],
+        openCarnes: new Set(),
+        pixLogShown: PIXLOG_PAGE,
         editor: {
           image: null,
           processedCanvas: null,
@@ -825,7 +1068,10 @@
           nome: '',
           cidade: '',
           valorFloat: 0,
-          txid: ''
+          txid: '',
+          isPix: true,     // false = QR de link ou texto comum
+          crcOk: true,
+          ref: null        // cobrança que este QR representa: { kind: 'log' | 'carne', id, n }
         },
         calc: { expr: '' }
       };
@@ -863,9 +1109,117 @@
 
       function parseMoneyInput(str) {
         if (!str) return 0;
-        const clean = String(str).replace(/[^\d.,]/g, '').replace(',', '.');
-        const val = parseFloat(clean);
+        let s = String(str).replace(/[^\d.,]/g, '');
+        const comma = s.lastIndexOf(','), dot = s.lastIndexOf('.');
+        if (comma >= 0 && dot >= 0) {
+          // Com os dois separadores, o último é o decimal: 1.234,56
+          s = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+        } else if (comma >= 0) {
+          s = s.replace(',', '.');
+        } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+          s = s.replace(/\./g, ''); // 1.500 = mil e quinhentos
+        }
+        const val = parseFloat(s);
         return isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
+      }
+
+      function toIsoDate(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }
+
+      function daysUntil(isoDate) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const now = new Date();
+        return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+      }
+
+      function dueLabel(isoDate) {
+        const n = daysUntil(isoDate);
+        if (n < -1) return { late: true, soon: false, text: `Venceu há ${-n} dias` };
+        if (n === -1) return { late: true, soon: false, text: 'Venceu ontem' };
+        if (n === 0) return { late: false, soon: true, text: 'Vence hoje' };
+        if (n === 1) return { late: false, soon: true, text: 'Vence amanhã' };
+        if (n <= 3) return { late: false, soon: true, text: `Vence em ${n} dias` };
+        return { late: false, soon: false, text: `Vence ${formatDateBR(isoDate)}` };
+      }
+
+      function saveJSON(key, value) {
+        try { localStorage.setItem(key, JSON.stringify(value)); }
+        catch { showToast('Memória do aparelho cheia: faça um backup e limpe o histórico.', 'error'); }
+      }
+
+      function refreshIcons() {
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function openModal(id) { document.getElementById(id).classList.replace('hidden', 'flex'); }
+      function closeModal(id) { document.getElementById(id).classList.replace('flex', 'hidden'); }
+
+      /* Plugins nativos do Capacitor (só existem dentro do APK) */
+      function nativePlugins() {
+        const cap = window.Capacitor;
+        return cap && cap.isNativePlatform && cap.isNativePlatform() ? (cap.Plugins || {}) : null;
+      }
+
+      async function readClipboardText() {
+        const native = nativePlugins();
+        if (native && native.Clipboard) {
+          const r = await native.Clipboard.read();
+          return r && r.value ? r.value : '';
+        }
+        return navigator.clipboard.readText();
+      }
+
+      function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result).split(',')[1]);
+          fr.onerror = reject;
+          fr.readAsDataURL(blob);
+        });
+      }
+
+      /**
+       * Entrega arquivos ao usuário: no APK usa o compartilhamento nativo (o WebView
+       * ignora downloads); no navegador compartilha ou baixa.
+       */
+      async function deliverFiles(files, title, text, preferShare) {
+        const native = nativePlugins();
+        if (native && native.Filesystem && native.Share) {
+          try {
+            const uris = [];
+            for (const f of files) {
+              const w = await native.Filesystem.writeFile({ path: f.name, data: await blobToBase64(f), directory: 'CACHE' });
+              uris.push(w.uri);
+            }
+            await native.Share.share({ title, text, files: uris });
+          } catch (e) {
+            if (!/cancel/i.test(String(e && e.message))) showToast('Não foi possível compartilhar o arquivo.', 'error');
+          }
+          return;
+        }
+        if (preferShare && navigator.canShare && navigator.canShare({ files })) {
+          try {
+            await navigator.share({ files, title, text });
+            return;
+          } catch (e) { if (e && e.name === 'AbortError') return; }
+        }
+        for (const f of files) {
+          const url = URL.createObjectURL(f);
+          const a = document.createElement('a');
+          a.href = url; a.download = f.name;
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+        showToast(files.length > 1 ? `${files.length} arquivos salvos!` : `${files[0].name} salvo!`, 'success');
+      }
+
+      function canvasToFile(canvas, name) {
+        return new Promise((resolve) => canvas.toBlob((b) => resolve(new File([b], name, { type: 'image/png' })), 'image/png'));
+      }
+
+      function openWhatsApp(msg) {
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
       }
 
       function formatDateBR(isoDate) {
@@ -1035,9 +1389,10 @@
          4. MOTOR FINANCEIRO (BOLETOS, CONCESSIONÁRIAS, PIX EMV + CRC16 REAL)
          ===================================================================== */
       function crc16(payload) {
+        const bytes = new TextEncoder().encode(payload); // acentos contam como UTF-8
         let crc = 0xFFFF;
-        for (let i = 0; i < payload.length; i++) {
-          crc ^= (payload.charCodeAt(i) << 8) & 0xFFFF;
+        for (let i = 0; i < bytes.length; i++) {
+          crc ^= (bytes[i] << 8) & 0xFFFF;
           for (let j = 0; j < 8; j++) {
             crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xFFFF) : ((crc << 1) & 0xFFFF);
           }
@@ -1138,6 +1493,7 @@
           typeLabel: 'Boleto',
           title: BANKS_BR[bankCode] ? `${bankCode} - ${BANKS_BR[bankCode]}` : `Banco ${bankCode}`,
           bankCode,
+          barcode44: bar44,
           amount: amountNum > 0 ? amountNum : null,
           dueDate: calcDueDateFromFactor(fatorStr),
           isDvValid,
@@ -1174,6 +1530,7 @@
           type: 'conta',
           typeLabel: 'Consumo',
           title: segName,
+          barcode44: bar44,
           amount: amountNum > 0 ? amountNum : null,
           dueDate: null,
           isDvValid: fieldDvsOk && (String(expectedDv) === bar44[3]),
@@ -1205,28 +1562,190 @@
         return map;
       }
 
+      /* Percorre os campos do BR Code e para no CRC (campo 63) */
+      function walkEmv(s) {
+        const fields = [];
+        let i = 0;
+        while (i + 4 <= s.length) {
+          const id = s.slice(i, i + 2), len = s.slice(i + 2, i + 4);
+          if (!/^\d{4}$/.test(id + len)) break;
+          const n = parseInt(len, 10);
+          if (i + 4 + n > s.length) break;
+          fields.push({ id, value: s.slice(i + 4, i + 4 + n) });
+          i += 4 + n;
+          if (id === '63') return { fields, end: i, complete: n === 4 };
+        }
+        return { fields, end: i, complete: false };
+      }
+
+      const toByteString = (s) => Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('');
+      const fromByteString = (s) => new TextDecoder().decode(Uint8Array.from(s, (c) => c.charCodeAt(0)));
+
+      /* Campos de um código completo. Bancos que usam acento podem contar o tamanho em bytes. */
+      function readEmvFields(code) {
+        const w = walkEmv(code);
+        const makesSense = (x) => x.complete && ['53', '58', '59'].every((id) => x.fields.some((f) => f.id === id));
+        if (makesSense(w) || !/[^\x00-\x7f]/.test(code)) return w.fields;
+        const b = walkEmv(toByteString(code));
+        return makesSense(b) ? b.fields.map((f) => ({ id: f.id, value: fromByteString(f.value) })) : w.fields;
+      }
+
+      function isPixText(raw) {
+        const t = String(raw || '').replace(/\s/g, '');
+        return t.startsWith('000201') || (/000201/.test(t) && /br\.gov\.bcb\.pix/i.test(t));
+      }
+
+      /**
+       * Lê um BR Code que começa no início de "s", guiado pelo tamanho de cada campo.
+       * Quebras de linha e espaços soltos são ignorados. Só nome, cidade e descrição podem
+       * ter espaço de verdade, então só neles as duas hipóteses são testadas; o tamanho dos
+       * campos seguintes elimina as erradas e o CRC confirma a certa.
+       */
+      function solveEmv(s, toText) {
+        const LIMIT = 400; // conferências de CRC: acima disso, melhor recusar do que adivinhar
+        let checks = 0;
+
+        function* readText(at, n, mayHaveSpaces, txt = '') {
+          while (txt.length < n && at < s.length && !/\s/.test(s[at])) txt += s[at++];
+          if (txt.length === n) { yield [txt, at]; return; }
+          if (txt.length > n || at >= s.length) return;
+          let end = at;
+          while (end < s.length && /\s/.test(s[end])) end++;
+          const gap = s.slice(at, end).replace(/[\r\n\t]+/g, '');
+          const options = mayHaveSpaces ? new Set([gap || ' ', ' ', '']) : [''];
+          for (const kept of options) yield* readText(end, n, mayHaveSpaces, txt + kept);
+        }
+
+        const readHead = (at) => {
+          const head = readText(at, 4, false).next().value;
+          return head && /^\d{4}$/.test(head[0]) ? { raw: head[0], id: head[0].slice(0, 2), len: Number(head[0].slice(2)), next: head[1] } : null;
+        };
+
+        // Campo 26: a chave e o endereço nunca têm espaço, só a descrição (subcampo 02)
+        function* readAccount(at, n, txt = '') {
+          if (txt.length === n) { yield [txt, at]; return; }
+          const h = readHead(at);
+          if (!h || txt.length + 4 + h.len > n) return;
+          for (const [value, next] of readText(h.next, h.len, h.id === '02')) yield* readAccount(next, n, txt + h.raw + value);
+        }
+
+        const step = (at, out) => {
+          const h = readHead(at);
+          if (!h) return null;
+          if (h.id === '63') {
+            const crc = h.len === 4 ? readText(h.next, 4, false).next().value : null;
+            if (!crc || ++checks > LIMIT) return null;
+            const text = toText(out + h.raw + crc[0]);
+            return crc16(text.slice(0, -4)) === crc[0].toUpperCase() ? text : null;
+          }
+          const values = h.id >= '26' && h.id <= '51'
+            ? readAccount(h.next, h.len)
+            : readText(h.next, h.len, h.id === '59' || h.id === '60');
+          for (const [value, next] of values) {
+            const done = step(next, out + h.raw + value);
+            if (done) return done;
+          }
+          return null;
+        };
+        return step(0, '');
+      }
+
+      /**
+       * Encontra o PIX Copia e Cola dentro de qualquer texto colado: várias linhas,
+       * mensagem de WhatsApp com texto antes e depois, espaços trazidos do PDF.
+       */
+      function extractPixCode(raw) {
+        const txt = String(raw || '').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\u00A0/g, ' ');
+        const starts = Array.from(txt.matchAll(/0\s*0\s*0\s*2\s*0\s*1/g), (m) => m.index).slice(0, 5);
+        for (const at of starts) {
+          const part = txt.slice(at, at + 1500);
+          const code = solveEmv(part, (c) => c) ||
+            (/[^\x00-\x7f]/.test(part) ? solveEmv(toByteString(part), fromByteString) : null);
+          if (code) return { code, ok: true };
+        }
+        // Não fechou: devolve o trecho como está, para a tela explicar o problema
+        const flat = txt.slice(starts[0] || 0).replace(/[\r\n\t]+/g, '');
+        const w = walkEmv(flat);
+        return { code: flat.slice(0, w.complete ? w.end : undefined).trim(), ok: false };
+      }
+
+      /* Acha a linha digitável ou o código de barras no meio de um texto */
+      function extractBoleto(raw) {
+        const parse = (d) => {
+          if (d.length === 44) return d[0] === '8' ? parseConcessionaria44(d) : parseBoleto44(d);
+          if (d.length === 47 && d[0] !== '8') return parseBoleto47(d);
+          if (d.length === 48 && d[0] === '8') return parseConcessionaria48(d);
+          return null;
+        };
+        const runs = (String(raw || '').match(/\d[\d\s.\-]{42,}\d/g) || []).map((r) => r.replace(/\D/g, ''));
+        for (const d of runs) {
+          const exact = parse(d);
+          if (exact) return exact;
+        }
+        // Números vizinhos colados junto: procura um trecho com dígitos verificadores corretos
+        for (const d of runs) {
+          for (const size of [48, 47, 44]) {
+            for (let i = 0; i + size <= Math.min(d.length, 120); i++) {
+              const r = parse(d.slice(i, i + size));
+              if (r && r.isDvValid) return r;
+            }
+          }
+        }
+        return null;
+      }
+
+      function detectKeyType(key) {
+        if (!key) return null;
+        if (key.includes('@')) return 'E-mail';
+        if (/^\+\d{12,13}$/.test(key)) return 'Celular';
+        if (isValidCPF(key)) return 'CPF';
+        if (isValidCNPJ(key)) return 'CNPJ';
+        if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key)) return 'Chave aleatória';
+        return 'Chave';
+      }
+
+      function pspFromUrl(url) {
+        const host = String(url || '').replace(/^https?:\/\//i, '').split(/[/:?]/)[0].toLowerCase();
+        const domain = Object.keys(PSP_DOMAINS).find((d) => host === d || host.endsWith('.' + d));
+        return { host, name: domain ? PSP_DOMAINS[domain] : null };
+      }
+
+      /* Coloca um valor em um PIX estático que veio sem valor e refaz o CRC */
+      function withAmount(code, amount) {
+        const out = [];
+        readEmvFields(code).forEach((f) => {
+          if (f.id === '54' || f.id === '63') return;
+          out.push(f);
+          if (f.id === '53') out.push({ id: '54', value: amount.toFixed(2) });
+        });
+        const body = out.map((f) => formatEmvField(f.id, f.value)).join('') + '6304';
+        return body + crc16(body);
+      }
+
       function parsePixEmv(raw) {
-        const clean = raw.trim();
-        const tags = parseEmvTlv(clean);
+        const { code: clean, ok: crcOk } = extractPixCode(raw);
+        const fields = readEmvFields(clean);
+        const tags = Object.fromEntries(fields.map((f) => [f.id, f.value]));
         const receiver = tags['59'] ? tags['59'].trim() : 'Recebedor não informado';
         const city = tags['60'] ? tags['60'].trim() : 'Cidade não informada';
         const amount = tags['54'] ? parseFloat(tags['54']) : null;
-        let pixKey = null;
-        if (tags['26']) {
-          const sub26 = parseEmvTlv(tags['26']);
-          pixKey = sub26['01'] || sub26['25'] || null;
-        }
-        let crcOk = false;
-        if (clean.length > 8 && tags['63'] && tags['63'].length === 4) {
-          const bodyWithoutCrc = clean.slice(0, -4);
-          crcOk = crc16(bodyWithoutCrc) === clean.slice(-4).toUpperCase();
-        }
+        const isPixTemplate = (v) => /^br\.gov\.bcb\.pix$/i.test(parseEmvTlv(v)['00'] || '');
+        const account = fields.find((f) => f.id >= '26' && f.id <= '51' && isPixTemplate(f.value));
+        const sub = account ? parseEmvTlv(account.value) : {};
+        const pixUrl = sub['25'] || null;
+        const pixKey = sub['01'] || null;
+        const ref = tags['62'] ? parseEmvTlv(tags['62'])['05'] : '';
         return {
           type: 'pix',
-          typeLabel: 'PIX',
+          typeLabel: pixUrl ? 'PIX do banco' : 'PIX',
           title: receiver,
           city,
           pixKey,
+          pixUrl,
+          pixDesc: sub['02'] || null,
+          txid: ref && ref !== '***' ? ref : '',
+          isRecurring: fields.some((f) => f.id >= '80' && isPixTemplate(f.value)),
+          canSetAmount: Boolean(crcOk && pixKey && !pixUrl && !tags['54'] && !/[^\x00-\x7f]/.test(clean)),
           amount: !isNaN(amount) && amount > 0 ? amount : null,
           dueDate: null,
           isDvValid: crcOk,
@@ -1240,14 +1759,9 @@
       function analyzeDecodedText(rawText) {
         const trimmed = (rawText || '').trim();
         if (!trimmed) return null;
-        if (trimmed.startsWith('000201')) return parsePixEmv(trimmed);
-
-        const digits = trimmed.replace(/[\s.\-]/g, '');
-        if (/^\d+$/.test(digits)) {
-          if (digits.length === 44) return digits.startsWith('8') ? parseConcessionaria44(digits) : parseBoleto44(digits);
-          if (digits.length === 47 && !digits.startsWith('8')) return parseBoleto47(digits);
-          if (digits.length === 48 && digits.startsWith('8')) return parseConcessionaria48(digits);
-        }
+        if (isPixText(trimmed)) return parsePixEmv(trimmed);
+        const boleto = extractBoleto(trimmed);
+        if (boleto) return boleto;
 
         const isUrl = /^https?:\/\/[^\s]+$/i.test(trimmed);
         return {
@@ -1265,10 +1779,476 @@
         };
       }
 
+      /* ---------------------------------------------------------------------
+         RAIO-X: conferência antes de pagar
+         --------------------------------------------------------------------- */
+      function buildRaioX(res) {
+        const items = [];
+        const add = (level, text) => items.push({ level, text });
+        const sameCode = state.history.find((h) => h.copyClean === res.copyClean);
+        if (sameCode && sameCode.status === 'paid') {
+          add('bad', `Você já marcou este código como pago ("${sameCode.nickname}"). Cuidado para não pagar duas vezes.`);
+        }
+
+        if (res.type === 'pix') {
+          if (res.isDvValid) add('ok', 'Código completo e sem alteração (CRC confere)');
+          else add('bad', 'Código incompleto ou alterado: o verificador não confere. Copie de novo, do início ao fim.');
+
+          if (res.pixUrl) {
+            const psp = pspFromUrl(res.pixUrl);
+            add(psp.name ? 'ok' : 'warn', psp.name
+              ? `Cobrança registrada em: ${psp.name} (${psp.host})`
+              : `Cobrança registrada em ${psp.host || 'endereço não identificado'}, que não está na lista de bancos do app. Confira o nome no app do banco.`);
+            add('info', 'Código dinâmico: pode ter prazo de validade ou valer para um único pagamento');
+          } else if (res.pixKey) {
+            const store = document.getElementById('pix-tipo-chave').value;
+            const mine = [
+              { tipo: store, chave: document.getElementById('pix-chave').value, nome: 'chave atual' },
+              ...state.profiles
+            ].find((p) => validateAndFormatPixKey(p.tipo, p.chave).formatted === res.pixKey);
+            const type = detectKeyType(res.pixKey);
+            const label = type === 'Chave' ? res.pixKey : `${res.pixKey} (${type})`;
+            if (mine) {
+              add('ok', `O dinheiro cai na sua própria chave: ${label}`);
+            } else {
+              add('info', `O dinheiro vai para a chave ${label}`);
+              const known = state.history.filter((h) => h.type === 'pix' && h.pixKey && h.copyClean !== res.copyClean);
+              const sameName = known.find((h) => h.title.toLowerCase() === res.title.toLowerCase() && h.pixKey !== res.pixKey);
+              if (known.some((h) => h.pixKey === res.pixKey)) add('ok', 'Chave conhecida: é a mesma de uma conta que você já salvou');
+              else if (sameName) add('bad', `Mesmo nome de "${sameName.nickname}", mas com outra chave (${sameName.pixKey}). Confirme com a pessoa antes de pagar.`);
+            }
+          } else if (res.isDvValid) {
+            add('warn', 'Não encontrei a chave PIX dentro deste código');
+          }
+          if (res.pixDesc) add('info', `Descrição: ${res.pixDesc}`);
+          if (res.txid) add('info', `Identificador: ${res.txid}`);
+          if (res.isRecurring) add('warn', 'Este código também parece pedir autorização de PIX Automático (cobrança que se repete)');
+        } else if (res.type === 'boleto' || res.type === 'conta') {
+          if (res.isDvValid) add('ok', 'Todos os dígitos verificadores conferem');
+          else add('bad', 'Dígito verificador errado: algum número foi digitado ou lido errado');
+          if (res.bankCode && !BANKS_BR[res.bankCode]) add('warn', `Banco ${res.bankCode} não está na lista do app. Confira quem é o emissor.`);
+          if (res.dueDate) {
+            const d = dueLabel(res.dueDate);
+            add(d.late ? 'bad' : d.soon ? 'warn' : 'info', d.late ? `${d.text}: pode ter multa e juros` : d.text);
+          }
+          if (!res.amount) add('warn', 'Sem valor no código: o banco vai pedir para você digitar');
+        }
+        return items;
+      }
+
+      function renderRaioX(el, res) {
+        const items = buildRaioX(res);
+        el.classList.toggle('hidden', items.length === 0);
+        const look = {
+          ok: ['circle-check', 'text-emerald-600 dark:text-emerald-400', ''],
+          info: ['info', 'text-slate-400', ''],
+          warn: ['triangle-alert', 'text-amber-600 dark:text-amber-400', 'font-semibold'],
+          bad: ['octagon-alert', 'text-rose-600 dark:text-rose-400', 'font-bold text-rose-700 dark:text-rose-300']
+        };
+        el.innerHTML = items.length ? `
+          <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-2 text-left">
+            <p class="text-sm font-extrabold flex items-center gap-1.5"><i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i> Raio-X do código</p>
+            <ul class="space-y-1.5">${items.map((i) => `
+              <li class="flex items-start gap-2 text-xs sm:text-sm leading-snug ${look[i.level][2]}">
+                <i data-lucide="${look[i.level][0]}" class="w-4 h-4 shrink-0 mt-px ${look[i.level][1]}"></i><span class="min-w-0 break-words">${escapeHtml(i.text)}</span>
+              </li>`).join('')}
+            </ul>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">O app confere só o código. Antes de confirmar, veja se o nome que aparece no seu banco é o de quem você quer pagar.</p>
+          </div>` : '';
+      }
+
+      /* ---------------------------------------------------------------------
+         GERADOR DE QR CODE (próprio, sem biblioteca: ISO/IEC 18004, modo byte UTF-8)
+         --------------------------------------------------------------------- */
+      const QR = (() => {
+        // Índice 0 = versão 1
+        const ECC = {
+          L: { bits: 1,
+            perBlock: [7,10,15,20,26,18,20,24,30,18,20,24,26,30,22,24,28,30,28,28,28,28,30,30,26,28,30,30,30,30,30,30,30,30,30,30,30,30,30,30],
+            blocks: [1,1,1,1,1,2,2,2,2,4,4,4,4,4,6,6,6,6,7,8,8,9,9,10,12,12,12,13,14,15,16,17,18,19,19,20,21,22,24,25] },
+          M: { bits: 0,
+            perBlock: [10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,26,26,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28],
+            blocks: [1,1,1,2,2,4,4,4,5,5,5,8,9,9,10,10,11,13,14,16,17,17,18,20,21,23,25,26,28,29,31,33,35,37,38,40,43,45,47,49] }
+        };
+
+        function rawModules(v) {
+          let r = (16 * v + 128) * v + 64;
+          if (v >= 2) {
+            const n = Math.floor(v / 7) + 2;
+            r -= (25 * n - 10) * n - 55;
+            if (v >= 7) r -= 36;
+          }
+          return r;
+        }
+        const dataCodewords = (v, e) => Math.floor(rawModules(v) / 8) - e.perBlock[v - 1] * e.blocks[v - 1];
+
+        function gfMul(x, y) {
+          let z = 0;
+          for (let i = 7; i >= 0; i--) {
+            z = (z << 1) ^ ((z >>> 7) * 0x11D);
+            z ^= ((y >>> i) & 1) * x;
+          }
+          return z;
+        }
+        function rsDivisor(degree) {
+          const res = new Array(degree).fill(0);
+          res[degree - 1] = 1;
+          let root = 1;
+          for (let i = 0; i < degree; i++) {
+            for (let j = 0; j < degree; j++) {
+              res[j] = gfMul(res[j], root);
+              if (j + 1 < degree) res[j] ^= res[j + 1];
+            }
+            root = gfMul(root, 2);
+          }
+          return res;
+        }
+        function rsRemainder(data, div) {
+          const res = new Array(div.length).fill(0);
+          for (const b of data) {
+            const f = b ^ res.shift();
+            res.push(0);
+            div.forEach((c, i) => { res[i] ^= gfMul(c, f); });
+          }
+          return res;
+        }
+
+        function alignments(v, size) {
+          if (v === 1) return [];
+          const n = Math.floor(v / 7) + 2;
+          const step = v === 32 ? 26 : Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+          const res = [6];
+          for (let pos = size - 7; res.length < n; pos -= step) res.splice(1, 0, pos);
+          return res;
+        }
+
+        const MASKS = [
+          (x, y) => (x + y) % 2 === 0,
+          (x, y) => y % 2 === 0,
+          (x) => x % 3 === 0,
+          (x, y) => (x + y) % 3 === 0,
+          (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+          (x, y) => (x * y) % 2 + (x * y) % 3 === 0,
+          (x, y) => ((x * y) % 2 + (x * y) % 3) % 2 === 0,
+          (x, y) => ((x + y) % 2 + (x * y) % 3) % 2 === 0
+        ];
+
+        function penalty(m, size) {
+          let p = 0, dark = 0;
+          const line = (get) => {
+            for (let a = 0; a < size; a++) {
+              let run = 1, bits = '';
+              for (let b = 0; b < size; b++) {
+                const c = get(a, b);
+                bits += c ? '1' : '0';
+                if (b > 0 && c === get(a, b - 1)) {
+                  run++;
+                  if (run === 5) p += 3; else if (run > 5) p++;
+                } else run = 1;
+              }
+              for (const pat of ['10111010000', '00001011101']) {
+                for (let i = bits.indexOf(pat); i >= 0; i = bits.indexOf(pat, i + 1)) p += 40;
+              }
+            }
+          };
+          line((a, b) => m[a][b]);
+          line((a, b) => m[b][a]);
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (m[y][x]) dark++;
+              if (x + 1 < size && y + 1 < size && m[y][x] === m[y][x + 1] && m[y][x] === m[y + 1][x] && m[y][x] === m[y + 1][x + 1]) p += 3;
+            }
+          }
+          return p + Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+        }
+
+        /** Devolve a matriz de módulos (true = preto) */
+        function encode(text) {
+          const bytes = Array.from(new TextEncoder().encode(text));
+          // Códigos muito longos usam correção L para os quadradinhos não ficarem miúdos
+          const e = bytes.length > 330 ? ECC.L : ECC.M;
+          let v = 1;
+          const needBits = () => 4 + (v < 10 ? 8 : 16) + bytes.length * 8;
+          while (v <= 40 && needBits() > dataCodewords(v, e) * 8) v++;
+          if (v > 40) throw new Error('Texto grande demais para um QR Code');
+
+          const bits = [];
+          const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+          put(4, 4);
+          put(bytes.length, v < 10 ? 8 : 16);
+          bytes.forEach((b) => put(b, 8));
+          const capacity = dataCodewords(v, e) * 8;
+          put(0, Math.min(4, capacity - bits.length));
+          put(0, (8 - bits.length % 8) % 8);
+          for (let pad = 0xEC; bits.length < capacity; pad ^= 0xEC ^ 0x11) put(pad, 8);
+          const data = [];
+          for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(''), 2));
+
+          // Blocos + correção de erro, intercalados
+          const nBlocks = e.blocks[v - 1], eccLen = e.perBlock[v - 1];
+          const raw = Math.floor(rawModules(v) / 8);
+          const nShort = nBlocks - raw % nBlocks;
+          const shortLen = Math.floor(raw / nBlocks) - eccLen;
+          const div = rsDivisor(eccLen);
+          const blocks = [];
+          for (let i = 0, k = 0; i < nBlocks; i++) {
+            const d = data.slice(k, k + shortLen + (i < nShort ? 0 : 1));
+            k += d.length;
+            blocks.push({ d, ecc: rsRemainder(d, div) });
+          }
+          const all = [];
+          for (let i = 0; i <= shortLen; i++) blocks.forEach((b) => { if (i < b.d.length) all.push(b.d[i]); });
+          for (let i = 0; i < eccLen; i++) blocks.forEach((b) => all.push(b.ecc[i]));
+
+          // Padrões fixos
+          const size = v * 4 + 17;
+          const m = Array.from({ length: size }, () => new Array(size).fill(false));
+          const fixed = Array.from({ length: size }, () => new Array(size).fill(false));
+          const set = (x, y, on) => { m[y][x] = Boolean(on); fixed[y][x] = true; };
+          for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+          [[3, 3], [size - 4, 3], [3, size - 4]].forEach(([cx, cy]) => {
+            for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+              const x = cx + dx, y = cy + dy, dist = Math.max(Math.abs(dx), Math.abs(dy));
+              if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, dist !== 2 && dist !== 4);
+            }
+          });
+          const al = alignments(v, size), last = al.length - 1;
+          al.forEach((ax, i) => al.forEach((ay, j) => {
+            if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) return;
+            for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+          }));
+          const drawFormat = (mask) => {
+            const d = (e.bits << 3) | mask;
+            let rem = d;
+            for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+            const b = ((d << 10) | rem) ^ 0x5412;
+            const bit = (i) => (b >>> i) & 1;
+            for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+            set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+            for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+            for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+            for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+            set(8, size - 8, true);
+          };
+          drawFormat(0);
+          if (v >= 7) {
+            let rem = v;
+            for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+            const b = (v << 12) | rem;
+            for (let i = 0; i < 18; i++) {
+              const a = size - 11 + i % 3, c = Math.floor(i / 3);
+              set(a, c, (b >>> i) & 1); set(c, a, (b >>> i) & 1);
+            }
+          }
+
+          // Dados em zigue-zague
+          let k = 0;
+          for (let right = size - 1; right >= 1; right -= 2) {
+            if (right === 6) right = 5;
+            for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+              const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - vert : vert;
+              if (!fixed[y][x] && k < all.length * 8) {
+                m[y][x] = ((all[k >>> 3] >>> (7 - (k & 7))) & 1) === 1;
+                k++;
+              }
+            }
+          }
+
+          const applyMask = (i) => {
+            for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fixed[y][x] && MASKS[i](x, y)) m[y][x] = !m[y][x];
+          };
+          let best = 0, bestP = Infinity;
+          for (let i = 0; i < 8; i++) {
+            applyMask(i); drawFormat(i);
+            const p = penalty(m, size);
+            if (p < bestP) { bestP = p; best = i; }
+            applyMask(i);
+          }
+          applyMask(best); drawFormat(best);
+          return m;
+        }
+
+        /** Desenha em módulos inteiros, com margem branca: nítido em qualquer tamanho */
+        function toCanvas(text, minSize = 480, quiet = 2) {
+          const m = encode(text), n = m.length + quiet * 2;
+          const px = Math.max(3, Math.ceil(minSize / n));
+          const c = document.createElement('canvas');
+          c.width = c.height = n * px;
+          c.className = 'qr-canvas';
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.fillStyle = '#000000';
+          m.forEach((row, y) => row.forEach((on, x) => { if (on) ctx.fillRect((x + quiet) * px, (y + quiet) * px, px, px); }));
+          return c;
+        }
+
+        return { encode, toCanvas };
+      })();
+
+      /** Mostra o QR dentro de um elemento. Códigos densos ganham mais espaço na tela. */
+      function renderQr(container, text, cssSize) {
+        container.innerHTML = '';
+        try {
+          const canvas = QR.toCanvas(text, 900); // bem maior que a exibição, para ficar nítido
+          const size = cssSize || (text.length > 200 ? 290 : 240);
+          canvas.style.width = `${size}px`;
+          canvas.setAttribute('role', 'img');
+          canvas.setAttribute('aria-label', 'QR Code');
+          container.appendChild(canvas);
+          return true;
+        } catch (e) {
+          showToast(e.message, 'error');
+          return false;
+        }
+      }
+
+      /** Código de barras do boleto (Intercalado 2 de 5, padrão FEBRABAN) */
+      function barcodeCanvas(digits44, narrow = 3, height = 160, vertical = false) {
+        const P = ['nnwwn', 'wnnnw', 'nwnnw', 'wwnnn', 'nnwnw', 'wnwnn', 'nwwnn', 'nnnww', 'wnnwn', 'nwnwn'];
+        let seq = 'nnnn';
+        for (let i = 0; i < digits44.length; i += 2) {
+          const a = P[digits44[i]], b = P[digits44[i + 1]];
+          for (let k = 0; k < 5; k++) seq += a[k] + b[k];
+        }
+        seq += 'wnn';
+        const w = (ch) => (ch === 'w' ? 3 : 1) * narrow;
+        const quiet = 10 * narrow;
+        const total = Array.from(seq).reduce((s, ch) => s + w(ch), quiet * 2);
+        const c = document.createElement('canvas');
+        c.width = vertical ? height : total;
+        c.height = vertical ? total : height;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.fillStyle = '#000000';
+        let pos = quiet;
+        Array.from(seq).forEach((ch, i) => {
+          if (i % 2 === 0) vertical ? ctx.fillRect(0, pos, height, w(ch)) : ctx.fillRect(pos, 0, w(ch), height);
+          pos += w(ch);
+        });
+        return c;
+      }
+
+      /* ---------------------------------------------------------------------
+         LEITOR DE CÓDIGO DE BARRAS DE BOLETO (ITF, 44 dígitos)
+         Só devolve um código se duas linhas da imagem concordarem e o dígito
+         verificador conferir: melhor não ler do que ler errado.
+         --------------------------------------------------------------------- */
+      const ITF_DIGITS = { nnwwn: 0, wnnnw: 1, nwnnw: 2, wwnnn: 3, nnwnw: 4, wnwnn: 5, nwwnn: 6, nnnww: 7, wnnwn: 8, nwnwn: 9 };
+
+      /** Larguras das faixas claras e escuras: a borda fica na metade entre cada pico e vale */
+      function itfRuns(line, prominence) {
+        let lo = 255, hi = 0;
+        for (const v of line) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        if (hi - lo < 40) return null;
+        const gap = (hi - lo) * prominence;
+        const peaks = [];
+        let max = 0, min = 0, up = null;
+        for (let i = 1; i < line.length; i++) {
+          if (line[i] > line[max]) max = i;
+          if (line[i] < line[min]) min = i;
+          if (up !== false && line[i] < line[max] - gap) { peaks.push(max); up = false; min = i; }
+          else if (up !== true && line[i] > line[min] + gap) { peaks.push(min); up = true; max = i; }
+        }
+        peaks.push(up ? max : min);
+        if (peaks.length < 229) return null;
+        const edges = [];
+        for (let k = 1; k < peaks.length; k++) {
+          const a = peaks[k - 1], b = peaks[k], mid = (line[a] + line[b]) / 2, rising = line[b] > line[a];
+          let i = b;
+          while (i > a && (rising ? line[i - 1] > mid : line[i - 1] < mid)) i--;
+          const before = line[Math.max(a, i - 1)], step = line[i] - before;
+          edges.push(i - 1 + (step ? (mid - before) / step : 0));
+        }
+        const widths = [];
+        for (let k = 1; k < edges.length; k++) widths.push(edges[k] - edges[k - 1]);
+        return { widths, firstDark: line[peaks[1]] < line[peaks[0]] ? 0 : 1 };
+      }
+
+      function itfDigit(w, at) {
+        const five = [w[at], w[at + 2], w[at + 4], w[at + 6], w[at + 8]];
+        const s = [...five].sort((a, b) => b - a);
+        if (s[1] < s[2] * 1.35 || s[0] > s[1] * 1.8) return null;
+        const cut = (s[1] + s[2]) / 2;
+        return ITF_DIGITS[five.map((x) => (x > cut ? 'w' : 'n')).join('')];
+      }
+
+      function itfDecode(w, firstDark) {
+        for (let s = firstDark; s + 227 <= w.length; s += 2) {
+          const start = [w[s], w[s + 1], w[s + 2], w[s + 3]];
+          const n = start.reduce((a, b) => a + b, 0) / 4;
+          if (Math.max(...start) > n * 1.8 || Math.min(...start) < n * 0.35) continue;
+          let code = '';
+          for (let at = s + 4; code.length < 44; at += 10) {
+            const a = itfDigit(w, at), b = itfDigit(w, at + 1);
+            if (a == null || b == null) break;
+            code += String(a) + b;
+          }
+          if (code.length < 44 || w[s + 224] < w[s + 226] * 1.3) continue;
+          const parsed = code[0] === '8' ? parseConcessionaria44(code) : parseBoleto44(code);
+          if (parsed.isDvValid) return code;
+        }
+        return null;
+      }
+
+      function readBoletoBars(canvas, quick = false) {
+        const W = canvas.width, H = canvas.height;
+        const px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+        const gray = (x, y) => { const i = (y * W + x) * 4; return px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11; };
+        const seen = {};
+        for (const deg of quick ? [0, 90, 6, -6] : [0, 90, 5, -5, 95, 85, 10, -10, 100, 80, 15, -15]) {
+          const rad = (deg * Math.PI) / 180, dx = Math.cos(rad), dy = Math.sin(rad);
+          const across = Math.abs(W * dy) + Math.abs(H * dx), along = Math.abs(W * dx) + Math.abs(H * dy);
+          const lines = quick ? 44 : 90;
+          for (let l = 1; l < lines; l++) {
+            const off = (l / lines - 0.5) * across;
+            const x0 = W / 2 - dy * off - (dx * along) / 2, y0 = H / 2 + dx * off - (dy * along) / 2;
+            const line = [];
+            for (let t = 0; t < along; t++) {
+              const x = x0 + dx * t, y = y0 + dy * t, xi = Math.floor(x), yi = Math.floor(y);
+              if (xi < 0 || yi < 0 || xi + 1 >= W || yi + 1 >= H) continue;
+              const fx = x - xi, fy = y - yi;
+              line.push((gray(xi, yi) * (1 - fx) + gray(xi + 1, yi) * fx) * (1 - fy) + (gray(xi, yi + 1) * (1 - fx) + gray(xi + 1, yi + 1) * fx) * fy);
+            }
+            if (line.length < 500) continue;
+            for (const prominence of [0.25, 0.1]) {
+              const runs = itfRuns(line, prominence);
+              if (!runs) continue;
+              const back = [...runs.widths].reverse();
+              const code = itfDecode(runs.widths, runs.firstDark) || itfDecode(back, (back.length - 1 - runs.firstDark) % 2);
+              if (!code) continue;
+              seen[code] = (seen[code] || 0) + 1;
+              if (seen[code] === 2) return code;
+              break;
+            }
+          }
+        }
+        return null;
+      }
+
+      function openBarcodeModal(res) {
+        if (!res || !res.barcode44) return;
+        const box = document.getElementById('barcode-modal-box');
+        document.getElementById('barcode-modal-title').textContent = `${res.title}${res.amount ? ' · ' + formatBRL(res.amount) : ''}`;
+        openModal('barcode-modal');
+        // Em celular de pé, desenha o código na vertical para aproveitar o lado maior da tela
+        const vertical = box.clientHeight > box.clientWidth;
+        const room = vertical ? box.clientHeight : box.clientWidth;
+        const canvas = barcodeCanvas(res.barcode44, 4, 520, vertical);
+        const long = Math.min(room, 1000), short = Math.min((vertical ? box.clientWidth : box.clientHeight) * 0.8, 240);
+        canvas.style.width = `${vertical ? short : long}px`;
+        canvas.style.height = `${vertical ? long : short}px`;
+        box.innerHTML = '';
+        box.appendChild(canvas);
+        keepScreenOn();
+      }
+
       /* =====================================================================
          5. PERSISTÊNCIA (LOCALSTORAGE + PERFIS + FAVORITOS + BACKUP JSON)
          ===================================================================== */
       function loadAllStorage() {
+        try { state.carnes = JSON.parse(localStorage.getItem(KEYS.CARNES) || '[]'); } catch { state.carnes = []; }
         try { state.history = JSON.parse(localStorage.getItem(KEYS.HISTORY) || '[]'); } catch { state.history = []; }
         try { state.pixLog = JSON.parse(localStorage.getItem(KEYS.PIXLOG) || '[]'); } catch { state.pixLog = []; }
         try { state.profiles = JSON.parse(localStorage.getItem(KEYS.PROFILES) || '[]'); } catch { state.profiles = []; }
@@ -1302,7 +2282,7 @@
       function renderProfiles() {
         const bar = document.getElementById('profiles-bar');
         if (state.profiles.length === 0) {
-          bar.innerHTML = `<span class="text-xs text-slate-400">Nenhum perfil salvo ainda. Preencha abaixo e clique em "Salvar Chave Atual".</span>`;
+          bar.innerHTML = `<span class="text-xs text-slate-400">Nenhum perfil salvo ainda. Preencha abaixo e clique em "Salvar Chave".</span>`;
           return;
         }
         bar.innerHTML = state.profiles.map(p => `
@@ -1349,94 +2329,389 @@
         statusEl.className = res.valid ? 'text-[11px] font-bold text-emerald-600 dark:text-emerald-400' : 'text-[11px] font-bold text-rose-500';
       }
 
-      function gerarPixBalcao(recordLog = true) {
-        const tipo = document.getElementById('pix-tipo-chave').value;
-        const chaveRaw = document.getElementById('pix-chave').value.trim();
-        const nomeRaw = document.getElementById('pix-nome').value;
-        const cidadeRaw = document.getElementById('pix-cidade').value;
-        const valorRaw = document.getElementById('pix-valor').value.trim();
-        const txidRaw = document.getElementById('pix-txid').value.trim();
-
-        const keyCheck = validateAndFormatPixKey(tipo, chaveRaw);
+      /** Lê e valida chave, nome e cidade do formulário. Avisa e devolve null se faltar algo. */
+      function readReceiver() {
+        const keyCheck = validateAndFormatPixKey(
+          document.getElementById('pix-tipo-chave').value,
+          document.getElementById('pix-chave').value.trim()
+        );
         if (!keyCheck.valid) {
           showToast(`Chave PIX inválida: ${keyCheck.msg}`, 'warning');
-          return;
+          return null;
         }
-
-        const nome = limparTextoPix(nomeRaw).substring(0, 25);
-        const cidade = limparTextoPix(cidadeRaw).substring(0, 15);
+        const nome = limparTextoPix(document.getElementById('pix-nome').value).substring(0, 25);
+        const cidade = limparTextoPix(document.getElementById('pix-cidade').value).substring(0, 15);
         if (!nome || !cidade) {
           showToast('Preencha Nome da Loja e Cidade.', 'warning');
-          return;
+          return null;
         }
-
         saveStoreData();
+        return { chave: keyCheck.formatted, nome, cidade };
+      }
 
-        const valorFloat = parseMoneyInput(valorRaw);
-        const strValor = valorFloat > 0 ? formatEmvField('54', valorFloat.toFixed(2)) : '';
-        const txid = limparTxid(txidRaw);
-
-        const accountInfo = formatEmvField('26', formatEmvField('00', 'br.gov.bcb.pix') + formatEmvField('01', keyCheck.formatted));
-        let payload =
+      function buildPixPayload({ chave, nome, cidade }, valorFloat, txid) {
+        const body =
           formatEmvField('00', '01') +
-          accountInfo +
+          formatEmvField('26', formatEmvField('00', 'br.gov.bcb.pix') + formatEmvField('01', chave)) +
           formatEmvField('52', '0000') +
           formatEmvField('53', '986') +
-          strValor +
+          (valorFloat > 0 ? formatEmvField('54', valorFloat.toFixed(2)) : '') +
           formatEmvField('58', 'BR') +
           formatEmvField('59', nome) +
           formatEmvField('60', cidade) +
           formatEmvField('62', formatEmvField('05', txid)) +
           '6304';
+        return body + crc16(body);
+      }
 
-        payload += crc16(payload);
-        state.generatedPix = { payload, nome, cidade, valorFloat, txid };
+      function addPixLog(entries) {
+        const now = Date.now();
+        const rows = entries.map((e, i) => ({ id: `px_${now}_${i}`, createdAt: now, status: 'pending', ...e }));
+        state.pixLog.unshift(...rows);
+        state.pixLog.length = Math.min(state.pixLog.length, PIXLOG_MAX);
+        saveJSON(KEYS.PIXLOG, state.pixLog);
+        renderPixLog();
+        return rows;
+      }
 
+      function showResultPanel() {
         renderGeneratedPixPanel();
-        playBeep(920, 0.12);
-        showToast('QR Code PIX gerado!', 'success');
-
-        if (recordLog) {
-          state.pixLog.unshift({
-            id: 'px_' + Date.now(),
-            createdAt: Date.now(),
-            nome,
-            cidade,
-            valorFloat,
-            txid,
-            payload,
-            status: 'pending'
-          });
-          if (state.pixLog.length > 200) state.pixLog.pop();
-          try { localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog)); } catch {}
-          renderPixLog();
-        }
-
         if (window.innerWidth < 1024) {
-          document.getElementById('pix-result-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          document.getElementById('pix-result-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }
 
-      function renderGeneratedPixPanel() {
-        const { payload, nome, cidade, valorFloat, txid } = state.generatedPix;
-        const qrContainer = document.getElementById('pix-qrcode-box');
-        qrContainer.innerHTML = '';
-        if (typeof window.QRCode !== 'function') {
-          showToast('Biblioteca QRCode não carregada.', 'error');
+      function gerarPixBalcao() {
+        const receiver = readReceiver();
+        if (!receiver) return;
+        const { nome, cidade } = receiver;
+        const valorFloat = parseMoneyInput(document.getElementById('pix-valor').value);
+        const txid = limparTxid(document.getElementById('pix-txid').value.trim());
+        const payload = buildPixPayload(receiver, valorFloat, txid);
+
+        const [row] = addPixLog([{ nome, cidade, valorFloat, txid, payload }]);
+        state.generatedPix = { payload, nome, cidade, valorFloat, txid, isPix: true, crcOk: true, ref: { kind: 'log', id: row.id } };
+        showResultPanel();
+        playBeep(920, 0.12);
+        showToast('QR Code PIX gerado!', 'success');
+      }
+
+      /* ---------------------------------------------------------------------
+         COLAR CÓDIGO DO BANCO
+         --------------------------------------------------------------------- */
+      function setPixMode(mode) {
+        state.pixMode = mode;
+        document.getElementById('pix-panel-key').classList.toggle('hidden', mode !== 'key');
+        document.getElementById('pix-panel-emv').classList.toggle('hidden', mode !== 'emv');
+        document.querySelectorAll('.pix-mode-btn').forEach((b) => {
+          const on = b.dataset.pixMode === mode;
+          b.setAttribute('aria-selected', String(on));
+          b.className = `pix-mode-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition ${on
+            ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm'
+            : 'text-slate-600 dark:text-slate-300'}`;
+        });
+      }
+
+      /** Analisa o que está na caixa e atualiza a tela. Devolve o resultado (ou null). */
+      function previewEmv() {
+        const raw = document.getElementById('emv-input').value;
+        const status = document.getElementById('emv-status');
+        const goText = document.getElementById('btn-emv-go-text');
+        const save = document.getElementById('btn-emv-save');
+        const res = analyzeDecodedText(raw);
+        state.emvResult = res;
+
+        const tone = { ok: 'text-emerald-600 dark:text-emerald-400', bad: 'text-rose-600 dark:text-rose-400', idle: 'text-slate-500 dark:text-slate-400' };
+        const setStatus = (t, text, button) => {
+          status.className = `text-sm font-bold ${tone[t]}`;
+          status.textContent = text;
+          goText.textContent = button;
+        };
+
+        const isFin = res && (res.type === 'boleto' || res.type === 'conta');
+        const isPix = res && res.type === 'pix';
+        document.getElementById('emv-valor-wrap').classList.toggle('hidden', !(isPix && res.canSetAmount));
+        save.classList.toggle('hidden', !(isPix && res.isDvValid));
+        save.classList.toggle('flex', Boolean(isPix && res.isDvValid));
+        renderRaioX(document.getElementById('emv-raiox'), res || { type: null });
+
+        if (!res) setStatus('idle', 'Aguardando o código', 'Gerar QR Code');
+        else if (isPix) {
+          const value = res.amount ? formatBRL(res.amount) : res.pixUrl ? 'valor definido pelo banco' : 'valor livre';
+          if (res.isDvValid) setStatus('ok', `${res.title} · ${value}`, 'Gerar QR Code');
+          else setStatus('bad', 'Parece um PIX, mas está incompleto', 'Gerar mesmo assim');
+        } else if (isFin) {
+          setStatus(res.isDvValid ? 'ok' : 'bad', `Boleto: ${res.title}${res.amount ? ' · ' + formatBRL(res.amount) : ''}`, 'Abrir código de barras');
+        } else if (/^[\d\s.\-]+$/.test(raw.trim())) {
+          setStatus('bad', `Só números, mas não fecha com um boleto (${raw.replace(/\D/g, '').length} dígitos)`, 'Gerar mesmo assim');
+        } else {
+          setStatus('idle', res.url ? 'É um link: posso fazer um QR Code dele' : 'Não é PIX nem boleto: posso fazer um QR Code do texto', 'Gerar QR Code');
+        }
+        refreshIcons();
+        return res;
+      }
+
+      function gerarDoCodigo() {
+        const res = previewEmv();
+        if (!res) {
+          showToast('Cole o código primeiro.', 'warning');
+          document.getElementById('emv-input').focus();
           return;
         }
-        new QRCode(qrContainer, {
-          text: payload,
-          width: 230,
-          height: 230,
-          colorDark: '#000000',
-          colorLight: '#ffffff',
-          correctLevel: QRCode.CorrectLevel.M
-        });
+        if (res.type === 'boleto' || res.type === 'conta') {
+          switchView('scanner');
+          showDecoded(res);
+          return;
+        }
+        const isPix = res.type === 'pix';
+        const titulo = document.getElementById('emv-titulo').value.trim();
+        let payload = res.copyClean;
+        let valorFloat = res.amount || 0;
+        const extra = parseMoneyInput(document.getElementById('emv-valor').value);
+        if (isPix && res.canSetAmount && extra > 0) {
+          payload = withAmount(payload, extra);
+          valorFloat = extra;
+        }
+        state.generatedPix = {
+          payload, valorFloat, isPix,
+          nome: titulo || (isPix ? res.title : res.url ? 'Acesse o link' : 'QR Code'),
+          cidade: isPix ? res.city : '',
+          txid: res.txid || '',
+          crcOk: !isPix || res.isDvValid,
+          bankValue: Boolean(res.pixUrl),
+          ref: null
+        };
+        showResultPanel();
+        playBeep(920, 0.12);
+        if (state.generatedPix.crcOk) showToast('QR Code pronto!', 'success');
+        else showToast('QR gerado, mas o código está incompleto. O banco deve recusar.', 'warning');
+      }
+
+      /** Recebe texto colado em qualquer lugar do app e leva para o lugar certo */
+      function receivePastedCode(text) {
+        const res = analyzeDecodedText(text);
+        if (!res) return;
+        switchView('pix');
+        setPixMode('emv');
+        document.getElementById('emv-input').value = text.trim();
+        document.getElementById('emv-valor').value = '';
+        document.getElementById('emv-titulo').value = '';
+        previewEmv();
+        if (res.isDvValid) gerarDoCodigo();
+      }
+
+      /* ---------------------------------------------------------------------
+         DIVIDIR A CONTA
+         --------------------------------------------------------------------- */
+      function readStepper(id) {
+        const el = document.getElementById(id);
+        const n = parseInt(el.value.replace(/\D/g, ''), 10) || 0;
+        return Math.max(Number(el.dataset.min), Math.min(Number(el.dataset.max), n));
+      }
+
+      /** Divide em centavos: a soma das partes sempre fecha com o total */
+      function splitCents(total, parts) {
+        const cents = Math.round(total * 100);
+        const base = Math.floor(cents / parts), rest = cents - base * parts;
+        return Array.from({ length: parts }, (_, i) => (base + (i < rest ? 1 : 0)) / 100);
+      }
+
+      function describeParts(values, unit) {
+        const first = values[0], last = values[values.length - 1];
+        if (first === last) return `${values.length} × ${formatBRL(first)}`;
+        const more = values.filter((v) => v === first).length;
+        return `${more} × ${formatBRL(first)} e ${values.length - more} × ${formatBRL(last)} (${unit} fecha certinho)`;
+      }
+
+      function readSplit() {
+        const base = parseMoneyInput(document.getElementById('split-total').value);
+        const tip = document.getElementById('split-tip').checked ? Math.round(base * 10) / 100 : 0;
+        const total = Math.round((base + tip) * 100) / 100;
+        return { total, values: splitCents(total, readStepper('split-people')) };
+      }
+
+      function previewSplit() {
+        const { total, values } = readSplit();
+        const ok = values[values.length - 1] > 0;
+        document.getElementById('split-preview').innerHTML = ok
+          ? `<strong>${describeParts(values, 'o total')}</strong><br><span class="text-xs">Total ${formatBRL(total)}</span>`
+          : 'Digite o valor da conta';
+        document.getElementById('btn-split-go').disabled = !ok;
+        document.getElementById('btn-split-go').classList.toggle('opacity-50', !ok);
+      }
+
+      function gerarDivisao() {
+        const receiver = readReceiver();
+        if (!receiver) { closeModal('split-modal'); return; }
+        const { values } = readSplit();
+        const base = limparTxid(document.getElementById('pix-txid').value.trim()).replace(/\*/g, '').substring(0, 16) || 'CONTA';
+        const { nome, cidade } = receiver;
+        const rows = addPixLog(values.map((valorFloat, i) => {
+          const txid = `${base}P${i + 1}DE${values.length}`;
+          return { nome, cidade, valorFloat, txid, payload: buildPixPayload(receiver, valorFloat, txid) };
+        }).reverse()).reverse();
+        closeModal('split-modal');
+        openKiosk(rows.map((r, i) => ({ ...r, isPix: true, crcOk: true, ref: { kind: 'log', id: r.id }, label: `Pessoa ${i + 1} de ${rows.length}` })));
+      }
+
+      /* ---------------------------------------------------------------------
+         CARNÊ PIX
+         --------------------------------------------------------------------- */
+      /** Mesmo dia nos meses seguintes; dia 31 vira o último dia do mês curto */
+      function addMonths(isoDate, n) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const lastDay = new Date(y, m - 1 + n + 1, 0).getDate();
+        return toIsoDate(new Date(y, m - 1 + n, Math.min(d, lastDay)));
+      }
+
+      function openCarneModal() {
+        const d = new Date();
+        d.setDate(d.getDate() + 30);
+        document.getElementById('carne-venc').value = toIsoDate(d);
+        document.getElementById('carne-total').value = document.getElementById('pix-valor').value;
+        document.getElementById('carne-cliente').value = '';
+        previewCarne();
+        openModal('carne-modal');
+      }
+
+      function previewCarne() {
+        const total = parseMoneyInput(document.getElementById('carne-total').value);
+        const n = readStepper('carne-parcelas');
+        const venc = document.getElementById('carne-venc').value;
+        const values = splitCents(total, n);
+        const ok = values[n - 1] > 0 && Boolean(venc);
+        document.getElementById('carne-preview').innerHTML = ok
+          ? `<strong>${describeParts(values, 'o total')}</strong><br><span class="text-xs">De ${formatDateBR(venc)} até ${formatDateBR(addMonths(venc, n - 1))}</span>`
+          : 'Preencha o valor e a data';
+        document.getElementById('btn-carne-go').disabled = !ok;
+        document.getElementById('btn-carne-go').classList.toggle('opacity-50', !ok);
+      }
+
+      function criarCarne() {
+        const receiver = readReceiver();
+        if (!receiver) { closeModal('carne-modal'); setPixMode('key'); switchView('pix'); return; }
+        const cliente = document.getElementById('carne-cliente').value.trim() || 'Cliente';
+        const n = readStepper('carne-parcelas');
+        const venc = document.getElementById('carne-venc').value;
+        const values = splitCents(parseMoneyInput(document.getElementById('carne-total').value), n);
+        const tag = (limparTxid(cliente).replace(/\*/g, '') || 'CARNE').toUpperCase().substring(0, 16);
+        const carne = {
+          id: 'cn_' + Date.now(),
+          createdAt: Date.now(),
+          cliente,
+          nome: receiver.nome,
+          cidade: receiver.cidade,
+          parcelas: values.map((valorFloat, i) => {
+            const txid = `${tag}P${i + 1}DE${n}`;
+            return { n: i + 1, valorFloat, venc: addMonths(venc, i), txid, status: 'pending', payload: buildPixPayload(receiver, valorFloat, txid) };
+          })
+        };
+        state.carnes.unshift(carne);
+        state.openCarnes.add(carne.id);
+        saveJSON(KEYS.CARNES, state.carnes);
+        renderCarnes();
+        closeModal('carne-modal');
+        switchView('history');
+        setHistTab('carnes');
+        playBeep(920, 0.12);
+        showToast(`Carnê de ${cliente} criado com ${n} parcela${n > 1 ? 's' : ''}!`, 'success');
+      }
+
+      /** Folhas A4 com 4 parcelas cada: canhoto da loja + parte do cliente com QR */
+      function buildCarnePages(carne) {
+        const S = 1.5, W = 1240, H = 1754, PER = 4, slipH = H / PER;
+        const pages = [];
+        const total = carne.parcelas.length;
+        for (let p = 0; p < total; p += PER) {
+          const c = document.createElement('canvas');
+          c.width = W * S; c.height = H * S;
+          const ctx = c.getContext('2d');
+          ctx.scale(S, S);
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, W, H);
+          const text = (t, x, y, font, color = '#0f172a', maxW) => {
+            ctx.font = `${font} Arial, sans-serif`;
+            ctx.fillStyle = color;
+            ctx.fillText(t, x, y, maxW);
+          };
+          const dashed = (x1, y1, x2, y2) => {
+            ctx.setLineDash([8, 8]);
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+            ctx.setLineDash([]);
+          };
+          carne.parcelas.slice(p, p + PER).forEach((parc, i) => {
+            const y = i * slipH, label = `${parc.n}/${total}`;
+            // Canhoto
+            text('CANHOTO DA LOJA', 40, y + 60, 'bold 18px', '#64748b');
+            text(`Parcela ${label}`, 40, y + 108, 'bold 34px');
+            text(carne.cliente, 40, y + 148, '22px', '#334155', 270);
+            text('Vencimento', 40, y + 196, '18px', '#64748b');
+            text(formatDateBR(parc.venc), 40, y + 226, 'bold 26px');
+            text('Valor', 40, y + 268, '18px', '#64748b');
+            text(formatBRL(parc.valorFloat), 40, y + 300, 'bold 28px', '#0f172a', 270);
+            text('Pago em ____/____/______', 40, y + 382, '18px', '#64748b');
+            dashed(340, y + 20, 340, y + slipH - 20);
+            // Parte do cliente
+            ctx.fillStyle = '#059669';
+            ctx.fillRect(380, y + 34, 440, 44);
+            text('PAGUE COM PIX', 396, y + 65, 'bold 24px', '#ffffff');
+            text(carne.nome, 380, y + 124, 'bold 32px', '#0f172a', 440);
+            text(`Cliente: ${carne.cliente}`, 380, y + 160, '22px', '#334155', 440);
+            text('Parcela', 380, y + 212, '18px', '#64748b');
+            text(label, 380, y + 246, 'bold 30px');
+            text('Vencimento', 540, y + 212, '18px', '#64748b');
+            text(formatDateBR(parc.venc), 540, y + 246, 'bold 30px');
+            text('Valor', 380, y + 296, '18px', '#64748b');
+            text(formatBRL(parc.valorFloat), 380, y + 344, 'bold 46px', '#047857', 440);
+            text('Abra o app do banco, escolha PIX e aponte a câmera.', 380, y + 390, '17px', '#64748b', 450);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(QR.toCanvas(parc.payload, 700), 846, y + 38, 354, 354);
+            if (i > 0) dashed(20, y, W - 20, y);
+          });
+          pages.push(c);
+        }
+        return pages;
+      }
+
+      function imprimirCarne(carne) {
+        if (nativePlugins()) { compartilharCarne(carne); return; }
+        const area = document.getElementById('print-area');
+        area.className = 'carne-print';
+        area.innerHTML = buildCarnePages(carne).map((c) => `<img src="${c.toDataURL('image/png')}" alt="Carnê PIX" />`).join('');
+        setTimeout(() => window.print(), 250);
+      }
+
+      async function compartilharCarne(carne) {
+        const slug = limparTxid(carne.cliente).replace(/\*/g, '') || 'cliente';
+        const pages = buildCarnePages(carne);
+        const files = await Promise.all(pages.map((c, i) => canvasToFile(c, `Carne_${slug}${pages.length > 1 ? '_' + (i + 1) : ''}.png`)));
+        deliverFiles(files, 'Carnê PIX', `Carnê PIX - ${carne.cliente}`, true);
+      }
+
+      function cobrarParcela(carne, parc) {
+        const d = dueLabel(parc.venc);
+        openWhatsApp(`Olá, ${carne.cliente}! Aqui é da *${carne.nome}*.\n\n` +
+          `Parcela *${parc.n} de ${carne.parcelas.length}*\nValor: *${formatBRL(parc.valorFloat)}*\n` +
+          `${d.late ? 'Venceu em' : 'Vencimento'}: ${formatDateBR(parc.venc)}\n\n` +
+          `É só copiar o código abaixo e colar em *PIX Copia e Cola* no app do seu banco:\n\n${parc.payload}`);
+      }
+
+      function renderGeneratedPixPanel() {
+        const { payload, nome, cidade, valorFloat, txid, isPix, crcOk, bankValue } = state.generatedPix;
+        if (!renderQr(document.getElementById('pix-qrcode-box'), payload)) return;
+
+        document.getElementById('pix-plaque-badge').textContent = isPix ? 'Pague com PIX' : 'QR Code';
+        document.getElementById('pix-plaque-value-wrap').classList.toggle('hidden', !isPix);
+        document.getElementById('btn-copy-generated-pix-text').textContent = isPix ? 'Copiar PIX' : 'Copiar';
+        const crcBadge = document.getElementById('pix-crc-badge');
+        crcBadge.textContent = !isPix ? 'Link ou texto' : crcOk ? 'CRC16 Válido' : 'Código incompleto';
+        crcBadge.className = `text-[11px] font-semibold ${crcOk ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`;
 
         document.getElementById('pix-plaque-name').textContent = nome;
         document.getElementById('pix-plaque-city').textContent = cidade;
-        document.getElementById('pix-plaque-value').textContent = valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre';
+        document.getElementById('pix-plaque-value').textContent = valueText(valorFloat, bankValue);
         const txEl = document.getElementById('pix-plaque-txid');
         if (txid && txid !== '***') {
           txEl.textContent = `ID: ${txid}`;
@@ -1450,25 +2725,19 @@
         document.getElementById('pix-result-panel').classList.remove('hidden');
       }
 
+      function valueText(valorFloat, bankValue) {
+        if (valorFloat > 0) return formatBRL(valorFloat);
+        return bankValue ? 'Aparece no app do banco' : 'Valor livre';
+      }
+
       function getGeneratedQrCanvas() {
-        const box = document.getElementById('pix-qrcode-box');
-        const canvas = box.querySelector('canvas');
-        if (canvas) return canvas;
-        const img = box.querySelector('img');
-        if (img) {
-          const c = document.createElement('canvas');
-          c.width = img.naturalWidth || 230;
-          c.height = img.naturalHeight || 230;
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          return c;
-        }
-        return null;
+        return state.generatedPix.payload ? QR.toCanvas(state.generatedPix.payload, 900) : null;
       }
 
       function buildStyledPlaqueCanvas() {
         const qrCanvas = getGeneratedQrCanvas();
         if (!qrCanvas) return null;
-        const { nome, cidade, valorFloat, txid } = state.generatedPix;
+        const { nome, cidade, valorFloat, txid, isPix, bankValue } = state.generatedPix;
 
         const W = 720, H = 960;
         const c = document.createElement('canvas');
@@ -1483,17 +2752,17 @@
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
         ctx.font = 'bold 44px Arial, sans-serif';
-        ctx.fillText('PAGUE COM PIX', W / 2, 78);
+        ctx.fillText(isPix ? 'PAGUE COM PIX' : 'APONTE A CÂMERA', W / 2, 78);
         ctx.font = '600 24px Arial, sans-serif';
         ctx.fillStyle = '#d1fae5';
-        ctx.fillText('Aponte a câmera do app do seu banco', W / 2, 122);
+        ctx.fillText(isPix ? 'Aponte a câmera do app do seu banco' : 'Use a câmera do seu celular', W / 2, 122);
 
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 38px Arial, sans-serif';
-        ctx.fillText(nome, W / 2, 225);
+        ctx.fillText(nome, W / 2, 225, W - 60);
         ctx.fillStyle = '#64748b';
         ctx.font = '600 24px Arial, sans-serif';
-        ctx.fillText(cidade, W / 2, 265);
+        ctx.fillText(cidade, W / 2, 265, W - 60);
 
         const qrSize = 440;
         const qrX = (W - qrSize) / 2;
@@ -1501,15 +2770,15 @@
         ctx.strokeStyle = '#e2e8f0';
         ctx.lineWidth = 4;
         ctx.strokeRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
-        ctx.imageSmoothingEnabled = false;
         ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+        if (!isPix) return c;
 
         ctx.fillStyle = '#64748b';
         ctx.font = 'bold 22px Arial, sans-serif';
         ctx.fillText('VALOR A PAGAR', W / 2, 815);
         ctx.fillStyle = '#059669';
         ctx.font = 'bold 54px Arial, sans-serif';
-        ctx.fillText(valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre', W / 2, 878);
+        ctx.fillText(valueText(valorFloat, bankValue), W / 2, 878, W - 60);
 
         if (txid && txid !== '***') {
           ctx.fillStyle = '#94a3b8';
@@ -1523,9 +2792,14 @@
       function imprimirQRBalcao() {
         const canvas = getGeneratedQrCanvas();
         if (!canvas) { showToast('Gere um QR Code primeiro.', 'warning'); return; }
+        if (nativePlugins()) {
+          // O WebView do Android não imprime: envia a imagem para o app da impressora
+          compartilharPlaquinhaPNG();
+          return;
+        }
         const formato = document.getElementById('pix-tamanho-impressao').value;
         const printArea = document.getElementById('print-area');
-        const { nome, cidade, valorFloat, txid } = state.generatedPix;
+        const { nome, cidade, valorFloat, txid, isPix, bankValue } = state.generatedPix;
 
         printArea.className = '';
         let imgStyle = `width:${formato};height:${formato};`;
@@ -1538,11 +2812,11 @@
         }
 
         printArea.innerHTML = `
-          <div style="font-weight:900;font-size:16px;margin-bottom:4px;">PAGUE COM PIX</div>
+          <div style="font-weight:900;font-size:16px;margin-bottom:4px;">${isPix ? 'PAGUE COM PIX' : 'APONTE A CÂMERA'}</div>
           <div style="font-weight:700;font-size:14px;">${escapeHtml(nome)}</div>
           <div style="font-size:11px;margin-bottom:8px;">${escapeHtml(cidade)}</div>
           <img src="${canvas.toDataURL('image/png')}" style="${imgStyle}" alt="QR PIX" />
-          <div style="font-weight:900;font-size:18px;margin-top:8px;">${valorFloat > 0 ? escapeHtml(formatBRL(valorFloat)) : 'Valor livre'}</div>
+          ${isPix ? `<div style="font-weight:900;font-size:18px;margin-top:8px;">${escapeHtml(valueText(valorFloat, bankValue))}</div>` : ''}
           ${txid && txid !== '***' ? `<div style="font-size:11px;font-family:monospace;margin-top:2px;">ID: ${escapeHtml(txid)}</div>` : ''}
         `;
 
@@ -1552,75 +2826,124 @@
       async function compartilharPlaquinhaPNG() {
         const plaque = buildStyledPlaqueCanvas();
         if (!plaque) { showToast('Gere um QR Code primeiro.', 'warning'); return; }
-        plaque.toBlob(async (blob) => {
-          if (!blob) return;
-          const file = new File([blob], 'Plaquinha_PIX.png', { type: 'image/png' });
-          const { nome, valorFloat } = state.generatedPix;
-          const text = valorFloat > 0 ? `PIX ${nome} - ${formatBRL(valorFloat)}` : `PIX ${nome}`;
-          if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            try {
-              await navigator.share({ files: [file], title: 'Plaquinha PIX', text });
-              return;
-            } catch (e) { if (e && e.name === 'AbortError') return; }
-          }
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url; a.download = 'Plaquinha_PIX.png';
-          document.body.appendChild(a); a.click(); document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          showToast('Plaquinha_PIX.png salva!', 'success');
-        }, 'image/png');
+        const { nome, valorFloat, isPix } = state.generatedPix;
+        const file = await canvasToFile(plaque, 'Plaquinha_PIX.png');
+        const text = !isPix ? nome : valorFloat > 0 ? `PIX ${nome} - ${formatBRL(valorFloat)}` : `PIX ${nome}`;
+        deliverFiles([file], 'Plaquinha PIX', text, true);
       }
 
       function enviarWhatsAppPix() {
-        const { payload, nome, valorFloat } = state.generatedPix;
+        const { payload, nome, valorFloat, isPix } = state.generatedPix;
         if (!payload) return;
+        if (!isPix) { openWhatsApp(`*${nome}*\n\n${payload}`); return; }
         const valorTxt = valorFloat > 0 ? `\n*Valor:* ${formatBRL(valorFloat)}` : '';
-        const msg = `*PIX - ${nome}*${valorTxt}\n\nCopie o código abaixo e cole na opção *PIX Copia e Cola* do seu banco:\n\n${payload}`;
-        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+        openWhatsApp(`*PIX - ${nome}*${valorTxt}\n\nCopie o código abaixo e cole na opção *PIX Copia e Cola* do seu banco:\n\n${payload}`);
       }
 
       /* =====================================================================
          7. MODO TELA CHEIA "VIRAR PARA O CLIENTE" + WAKE LOCK
          ===================================================================== */
-      async function openKioskMode() {
-        if (!state.generatedPix.payload) return;
-        const { payload, nome, cidade, valorFloat, txid } = state.generatedPix;
-        const modal = document.getElementById('kiosk-modal');
-        const qrBox = document.getElementById('kiosk-qr-box');
-        qrBox.innerHTML = '';
-        new QRCode(qrBox, { text: payload, width: 260, height: 260, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+      async function keepScreenOn() {
+        const badge = document.getElementById('kiosk-wakelock-badge');
+        badge.textContent = 'Modo Balcão';
+        if (!('wakeLock' in navigator)) return;
+        try {
+          state.wakeLock = await navigator.wakeLock.request('screen');
+          badge.textContent = 'Tela sempre acesa';
+        } catch {}
+      }
 
-        document.getElementById('kiosk-store-name').textContent = nome;
-        document.getElementById('kiosk-store-city').textContent = cidade;
-        document.getElementById('kiosk-value').textContent = valorFloat > 0 ? formatBRL(valorFloat) : 'Valor livre';
-        const txEl = document.getElementById('kiosk-txid');
-        if (txid && txid !== '***') { txEl.textContent = `ID: ${txid}`; txEl.classList.remove('hidden'); }
-        else txEl.classList.add('hidden');
+      async function releaseScreen() {
+        const lock = state.wakeLock;
+        state.wakeLock = null;
+        if (lock) { try { await lock.release(); } catch {} }
+      }
 
+      /** Encontra a cobrança (do balcão ou do carnê) que um QR representa */
+      function findCharge(ref) {
+        if (!ref) return null;
+        if (ref.kind === 'log') return state.pixLog.find((x) => x.id === ref.id) || null;
+        const carne = state.carnes.find((x) => x.id === ref.id);
+        return carne ? carne.parcelas.find((p) => p.n === ref.n) || null : null;
+      }
+
+      function setPaid(ref, paid) {
+        const charge = findCharge(ref);
+        if (!charge) return;
+        charge.status = paid ? 'paid' : 'pending';
+        if (paid) charge.paidAt = Date.now(); else delete charge.paidAt;
+        if (ref.kind === 'log') saveJSON(KEYS.PIXLOG, state.pixLog);
+        else saveJSON(KEYS.CARNES, state.carnes);
+        renderPixLog();
+        renderCarnes();
+        if (paid) playBeep(1100, 0.12);
+      }
+
+      /** Abre um ou vários QR Codes em tela cheia (conta dividida = vários) */
+      function openKiosk(items, idx = 0) {
+        if (!items.length || !items[0].payload) return;
+        state.kiosk = { items, idx };
         state.kioskRotated = false;
         document.getElementById('kiosk-content').classList.remove('rotate-180-smooth');
-        modal.classList.remove('hidden');
-        modal.classList.add('flex');
+        openModal('kiosk-modal');
+        renderKiosk();
+        keepScreenOn();
+      }
 
-        if ('wakeLock' in navigator) {
-          try {
-            state.wakeLock = await navigator.wakeLock.request('screen');
-            document.getElementById('kiosk-wakelock-badge').textContent = 'Tela sempre acesa';
-          } catch {
-            document.getElementById('kiosk-wakelock-badge').textContent = 'Modo Balcão';
-          }
+      function renderKiosk() {
+        const { items, idx } = state.kiosk;
+        const it = items[idx];
+        renderQr(document.getElementById('kiosk-qr-box'), it.payload);
+        document.getElementById('kiosk-badge').textContent = it.isPix ? 'Pague com PIX' : 'QR Code';
+        document.getElementById('kiosk-store-name').textContent = it.nome;
+        document.getElementById('kiosk-store-city').textContent = it.cidade;
+        document.getElementById('kiosk-value-wrap').classList.toggle('hidden', !it.isPix);
+        document.getElementById('kiosk-value').textContent = valueText(it.valorFloat, it.bankValue);
+        const txEl = document.getElementById('kiosk-txid');
+        txEl.classList.toggle('hidden', !it.txid || it.txid === '***');
+        txEl.textContent = `ID: ${it.txid}`;
+
+        const nav = document.getElementById('kiosk-seq-nav');
+        nav.classList.toggle('hidden', items.length < 2);
+        nav.classList.toggle('flex', items.length > 1);
+        const paidCount = items.filter((x) => (findCharge(x.ref) || {}).status === 'paid').length;
+        document.getElementById('kiosk-seq-label').textContent = `${it.label || ''} · ${paidCount} pago${paidCount === 1 ? '' : 's'}`;
+        document.getElementById('btn-kiosk-prev').disabled = idx === 0;
+        document.getElementById('btn-kiosk-next').disabled = idx === items.length - 1;
+
+        const charge = findCharge(it.ref);
+        const btn = document.getElementById('btn-kiosk-paid');
+        btn.classList.toggle('hidden', !charge);
+        if (charge) {
+          const paid = charge.status === 'paid';
+          btn.textContent = paid ? '✓ Recebido (tocar para desfazer)' : 'Conferi no banco: marcar como recebido';
+          btn.className = `w-full py-3 rounded-2xl text-sm font-bold ${paid ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 border border-emerald-300'}`;
         }
       }
 
-      async function closeKioskMode() {
-        const modal = document.getElementById('kiosk-modal');
-        modal.classList.add('hidden');
-        modal.classList.remove('flex');
-        if (state.wakeLock) {
-          try { await state.wakeLock.release(); } catch {}
-          state.wakeLock = null;
+      function toggleKioskPaid() {
+        const { items, idx } = state.kiosk;
+        const charge = findCharge(items[idx].ref);
+        if (!charge) return;
+        const nowPaid = charge.status !== 'paid';
+        setPaid(items[idx].ref, nowPaid);
+        renderKiosk();
+        if (!nowPaid || items.length < 2) return;
+        // Na conta dividida, pula para a próxima pessoa que ainda não pagou
+        const order = items.map((_, i) => (idx + 1 + i) % items.length);
+        const next = order.find((i) => findCharge(items[i].ref) && findCharge(items[i].ref).status !== 'paid');
+        if (next === undefined) {
+          showToast('Conta fechada: todos pagaram!', 'success');
+        } else {
+          setTimeout(() => {
+            if (state.kiosk.items === items && state.kiosk.idx === idx) { state.kiosk.idx = next; renderKiosk(); }
+          }, 700);
         }
+      }
+
+      function closeKioskMode() {
+        closeModal('kiosk-modal');
+        releaseScreen();
       }
 
       /* =====================================================================
@@ -1728,10 +3051,10 @@
         img.src = url;
       }
 
-      function buildCroppedCanvas(extraRotation = 0, forceHighContrast = false) {
+      function buildCroppedCanvas(extraRotation = 0, forceHighContrast = false, maxSide = 1600) {
         const img = state.editor.image;
         const rotDim = getRotatedDimensions();
-        const scale = Math.min(1, 1600 / Math.max(rotDim.w, rotDim.h));
+        const scale = Math.min(1, maxSide / Math.max(rotDim.w, rotDim.h));
         const fullW = Math.round(rotDim.w * scale), fullH = Math.round(rotDim.h * scale);
 
         const tmp = document.createElement('canvas');
@@ -1760,14 +3083,18 @@
         return out;
       }
 
-      async function decodeSingleCanvas(canvas) {
-        if (typeof window.jsQR === 'function') {
+      async function decodeSingleCanvas(canvas, barsCanvas, tryQr) {
+        if (tryQr && typeof window.jsQR === 'function') {
           try {
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const qr = window.jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' });
             if (qr && qr.data) return qr.data;
           } catch {}
+        }
+        if (barsCanvas) {
+          const bars = readBoletoBars(barsCanvas);
+          if (bars) return bars;
         }
         if ('BarcodeDetector' in window) {
           try {
@@ -1800,9 +3127,13 @@
         btn.disabled = true; txt.textContent = 'Analisando...';
 
         try {
+          await new Promise((r) => setTimeout(r, 30)); // deixa a tela mostrar "Analisando..."
           let decoded = null;
           for (const a of [{ rot: 0, c: false }, { rot: 0, c: true }, { rot: 90, c: false }, { rot: 270, c: false }]) {
-            decoded = await decodeSingleCanvas(buildCroppedCanvas(a.rot, a.c));
+            // Barras de boleto são finas: na primeira tentativa usa a foto em resolução maior
+            const bars = !a.rot && !a.c ? buildCroppedCanvas(0, false, 3600) : null;
+            // O leitor de QR aceita qualquer rotação: não precisa repetir nas tentativas giradas
+            decoded = await decodeSingleCanvas(buildCroppedCanvas(a.rot, a.c), bars, !a.rot);
             if (decoded) break;
           }
           if (decoded) {
@@ -1889,13 +3220,38 @@
           }
           state.liveScanner = new Html5Qrcode('live-camera-reader', false);
           const cfg = state.camerasList.length ? state.camerasList[state.currentCameraIndex].id : { facingMode: 'environment' };
-          await state.liveScanner.start(cfg, { fps: 12, qrbox: { width: 260, height: 180 } }, (txt) => {
+          let done = false;
+          const onCode = (txt) => {
+            if (done || !state.cameraActive) return;
+            done = true;
             stopLiveCamera();
             handleSuccessfulDecode(txt);
             playBeep(1040, 0.14);
             showToast('Capturado pela câmera!', 'success');
-          }, () => {});
+          };
+          await state.liveScanner.start(cfg, {
+            fps: 12,
+            qrbox: (w, h) => ({ width: Math.max(60, Math.floor(w * 0.9)), height: Math.max(60, Math.floor(h * 0.75)) }),
+            // Barras de boleto só aparecem separadas em imagem de boa resolução
+            videoConstraints: {
+              ...(typeof cfg === 'string' ? { deviceId: { exact: cfg } } : cfg),
+              width: { ideal: 1920 }, height: { ideal: 1080 }
+            }
+          }, onCode, () => {});
           state.cameraActive = true;
+          const frame = document.createElement('canvas');
+          const readFrame = () => {
+            if (done || !state.cameraActive) return;
+            const video = document.querySelector('#live-camera-reader video');
+            if (video && video.videoWidth) {
+              frame.width = video.videoWidth; frame.height = video.videoHeight;
+              frame.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0);
+              const bars = readBoletoBars(frame, true);
+              if (bars) { onCode(bars); return; }
+            }
+            setTimeout(readFrame, 250);
+          };
+          readFrame();
           document.getElementById('camera-placeholder').classList.add('hidden');
           document.getElementById('camera-live-dot').classList.remove('hidden');
           if (state.camerasList.length > 1) document.getElementById('btn-switch-camera').classList.remove('hidden');
@@ -1928,6 +3284,10 @@
       function handleSuccessfulDecode(raw) {
         const res = analyzeDecodedText(raw);
         if (!res) { showToast('Código inválido.', 'warning'); return; }
+        showDecoded(res);
+      }
+
+      function showDecoded(res) {
         state.currentResult = res;
         const existing = state.history.find(i => i.copyClean === res.copyClean);
         state.currentHistoryId = existing ? existing.id : null;
@@ -1958,7 +3318,7 @@
           meta.push({ l: 'Valor', v: res.amount ? formatBRL(res.amount) : 'Em aberto', hi: Boolean(res.amount) });
           meta.push({ l: 'Vencimento', v: res.dueDate ? formatDateBR(res.dueDate) : 'Não informado' });
         } else if (isPix) {
-          meta.push({ l: 'Valor PIX', v: res.amount ? formatBRL(res.amount) : 'Valor livre', hi: Boolean(res.amount) });
+          meta.push({ l: 'Valor PIX', v: valueText(res.amount || 0, Boolean(res.pixUrl)), hi: Boolean(res.amount) });
           meta.push({ l: 'Cidade', v: res.city || '—' });
         }
         document.getElementById('res-meta-grid').innerHTML = meta.map(m => `
@@ -1968,11 +3328,36 @@
           </div>
         `).join('');
 
+        renderRaioX(document.getElementById('res-raiox'), res);
+
+        const barWrap = document.getElementById('res-barcode-wrapper');
+        const barBox = document.getElementById('res-barcode-box');
+        barBox.innerHTML = '';
+        barWrap.classList.toggle('hidden', !res.barcode44);
+        if (res.barcode44) barBox.appendChild(barcodeCanvas(res.barcode44));
+
         document.getElementById('res-code-label').textContent = res.codeLabel;
         document.getElementById('res-code-length').textContent = `${res.copyClean.length} chars`;
         document.getElementById('res-code-display').textContent = res.copyFormatted;
         document.getElementById('btn-copy-primary-text').textContent = isPix ? 'Copiar PIX para Pagar' : 'Copiar para Pagar';
         document.getElementById('btn-copy-secondary').classList.toggle('hidden', !isFin);
+
+        // Exibe botões e gera o QR Code automaticamente quando for PIX Copia e Cola
+        const qrWrapper = document.getElementById('res-pix-qr-wrapper');
+        const qrBox = document.getElementById('res-pix-qrcode-box');
+        const btnShowResQr = document.getElementById('btn-show-res-qr');
+        const btnResQrKiosk = document.getElementById('btn-res-qr-kiosk');
+
+        qrBox.innerHTML = '';
+        qrWrapper.classList.add('hidden');
+        qrWrapper.classList.remove('flex');
+        btnShowResQr.classList.toggle('hidden', !isPix);
+        btnResQrKiosk.classList.toggle('hidden', !isPix);
+
+        if (isPix && renderQr(qrBox, res.copyClean)) {
+          qrWrapper.classList.remove('hidden');
+          qrWrapper.classList.add('flex');
+        }
         const urlBtn = document.getElementById('btn-open-url');
         if (res.url) { urlBtn.href = res.url; urlBtn.classList.remove('hidden'); } else urlBtn.classList.add('hidden');
         document.getElementById('res-nickname-input').value = existing ? existing.nickname : res.defaultNickname;
@@ -1984,18 +3369,19 @@
         const list = document.getElementById('pixlog-list');
         const now = Date.now();
         const todayItems = state.pixLog.filter(i => isSameDay(i.createdAt, now));
-        const todayPaidSum = todayItems.filter(i => i.status === 'paid').reduce((a, b) => a + (b.valorFloat || 0), 0);
 
-        document.getElementById('pixlog-today-total').textContent = formatBRL(todayPaidSum);
+        document.getElementById('pixlog-today-total').textContent = formatBRL(sumValues(receivedOn(now)));
         document.getElementById('pixlog-today-count').textContent = String(todayItems.length);
         document.getElementById('btn-clear-pixlog').classList.toggle('hidden', state.pixLog.length === 0);
+        renderWeekChart();
 
         if (state.pixLog.length === 0) {
           list.innerHTML = `<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">Nenhum PIX cobrado ainda. Os QR Codes gerados no balcão aparecerão aqui.</div>`;
           return;
         }
 
-        list.innerHTML = state.pixLog.map(item => {
+        const hiddenCount = state.pixLog.length - state.pixLogShown;
+        list.innerHTML = state.pixLog.slice(0, state.pixLogShown).map(item => {
           const paid = item.status === 'paid';
           return `
             <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col gap-2.5">
@@ -2018,10 +3404,215 @@
               </div>
             </div>
           `;
+        }).join('') + (hiddenCount > 0
+          ? `<button type="button" data-px-more class="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Mostrar mais (${hiddenCount})</button>`
+          : '');
+      }
+
+      /* ---------------------------------------------------------------------
+         RECEBIMENTOS: gráfico da semana, fechamento e planilha
+         --------------------------------------------------------------------- */
+      const sumValues = (list) => list.reduce((a, b) => a + (b.valorFloat || 0), 0);
+
+      /** Tudo que foi marcado como recebido, do balcão e dos carnês */
+      function allReceived() {
+        return [
+          ...state.pixLog.filter((i) => i.status === 'paid').map((i) => ({ ...i, when: i.paidAt || i.createdAt, origem: 'Balcão' })),
+          ...state.carnes.flatMap((c) => c.parcelas.filter((p) => p.status === 'paid')
+            .map((p) => ({ ...p, nome: c.cliente, when: p.paidAt, origem: 'Carnê' })))
+        ];
+      }
+
+      const receivedOn = (ts) => allReceived().filter((i) => isSameDay(i.when, ts));
+
+      function renderWeekChart() {
+        const today = new Date();
+        const received = allReceived();
+        const days = Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + i, 12);
+          const items = received.filter((r) => isSameDay(r.when, d));
+          return { d, total: sumValues(items), count: items.length };
+        });
+        const max = Math.max(...days.map((x) => x.total));
+        document.getElementById('week-total').textContent = formatBRL(days.reduce((a, x) => a + x.total, 0));
+        const el = document.getElementById('week-chart');
+        if (max <= 0) {
+          el.innerHTML = `<p class="py-6 text-center text-xs text-slate-500 dark:text-slate-400">Marque as cobranças como recebidas para o gráfico aparecer.</p>`;
+          return;
+        }
+        const short = (v) => v.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+        el.innerHTML = `
+          <div class="flex items-end border-b border-slate-300 dark:border-slate-700 h-32" role="list" aria-label="Recebido por dia">
+            ${days.map((x, i) => {
+              const isToday = i === 6;
+              const showLabel = x.total > 0 && (isToday || x.total === max);
+              const full = x.d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+              const tip = `${formatBRL(x.total)} · ${x.count} PIX`;
+              const side = i < 2 ? 'left-0' : i > 4 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+              return `
+              <div class="group relative flex-1 h-full flex flex-col items-center justify-end outline-none" role="listitem" tabindex="0" aria-label="${full}: ${tip}">
+                <div class="pointer-events-none absolute bottom-full ${side} z-10 hidden group-hover:block group-focus:block whitespace-nowrap rounded-lg bg-slate-900 dark:bg-slate-700 px-2.5 py-1.5 text-[11px] text-white shadow-lg">
+                  <strong class="tabular-nums">${tip}</strong><br>${full}
+                </div>
+                ${showLabel ? `<span class="mb-1 text-[11px] font-bold tabular-nums text-slate-700 dark:text-slate-200">${short(x.total)}</span>` : ''}
+                <div class="w-6 max-w-[60%] rounded-t bg-emerald-600 dark:bg-emerald-500 group-hover:opacity-80 group-focus:opacity-80" style="height:${x.total > 0 ? Math.max(2, (x.total / max) * 80) : 0}%"></div>
+              </div>`;
+            }).join('')}
+          </div>
+          <div class="flex pt-1.5">
+            ${days.map((x, i) => `<span class="flex-1 text-center text-[11px] ${i === 6 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}">${i === 6 ? 'hoje' : x.d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>`).join('')}
+          </div>`;
+      }
+
+      function enviarFechamento() {
+        const now = Date.now();
+        const paid = receivedOn(now);
+        const waiting = state.pixLog.filter((i) => i.status !== 'paid' && isSameDay(i.createdAt, now));
+        if (paid.length === 0 && waiting.length === 0) {
+          showToast('Nenhum PIX hoje para fechar.', 'info');
+          return;
+        }
+        const total = sumValues(paid);
+        const loja = document.getElementById('pix-nome').value.trim();
+        const lines = [
+          `*Fechamento PIX - ${new Date(now).toLocaleDateString('pt-BR')}*`,
+          loja, '',
+          `Recebidos: ${paid.length} · *${formatBRL(total)}*`,
+          paid.length > 1 ? `Média por venda: ${formatBRL(total / paid.length)}` : null,
+          waiting.length ? `Sem confirmação: ${waiting.length} · ${formatBRL(sumValues(waiting))}` : null,
+          '',
+          ...paid.sort((a, b) => a.when - b.when).map((i) =>
+            `${new Date(i.when).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}  ${formatBRL(i.valorFloat)}${i.origem === 'Carnê' ? ` (carnê ${i.nome})` : i.txid && i.txid !== '***' ? ` (${i.txid})` : ''}`)
+        ];
+        openWhatsApp(lines.filter((l) => l !== null).join('\n'));
+      }
+
+      function exportarPlanilha() {
+        const rows = [
+          ...state.pixLog.map((i) => ({ ...i, origem: 'Balcão', venc: '' })),
+          ...state.carnes.flatMap((c) => c.parcelas.map((p) => ({ ...p, nome: c.cliente, createdAt: c.createdAt, origem: 'Carnê' })))
+        ];
+        if (rows.length === 0) { showToast('Ainda não há cobranças para exportar.', 'info'); return; }
+        const cell = (v) => {
+          let s = String(v == null ? '' : v);
+          if (/^[=+\-@]/.test(s)) s = `'${s}`; // evita que o Excel trate texto como fórmula
+          return `"${s.replace(/"/g, '""')}"`;
+        };
+        const dt = (ts) => (ts ? new Date(ts).toLocaleString('pt-BR').replace(',', '') : '');
+        const csv = [
+          ['Criado em', 'Origem', 'Nome', 'Identificador', 'Vencimento', 'Valor', 'Situação', 'Recebido em'],
+          ...rows.map((r) => [
+            dt(r.createdAt), r.origem, r.nome, r.txid === '***' ? '' : r.txid, r.venc ? formatDateBR(r.venc) : '',
+            (r.valorFloat || 0).toFixed(2).replace('.', ','),
+            r.status === 'paid' ? 'Recebido' : 'Aguardando',
+            r.status === 'paid' ? dt(r.paidAt || r.createdAt) : ''
+          ])
+        ].map((r) => r.map(cell).join(';')).join('\r\n');
+        deliverFiles([new File(['\uFEFF' + csv], `pix-${toIsoDate(new Date())}.csv`, { type: 'text/csv' })], 'Planilha PIX', 'Planilha de cobranças PIX', false);
+      }
+
+      function renderCarnes() {
+        const list = document.getElementById('carnes-list');
+        const open = state.carnes.flatMap((c) => c.parcelas.filter((p) => p.status !== 'paid'));
+        document.getElementById('carnes-open-total').textContent = formatBRL(sumValues(open));
+        const late = open.filter((p) => daysUntil(p.venc) < 0).length;
+        const lateEl = document.getElementById('carnes-late-count');
+        lateEl.textContent = String(late);
+        lateEl.classList.toggle('text-rose-600', late > 0);
+
+        if (state.carnes.length === 0) {
+          list.innerHTML = `<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">Nenhum carnê ainda. Parcele uma venda e cada parcela ganha o próprio QR Code.</div>`;
+          return;
+        }
+
+        list.innerHTML = state.carnes.map((c) => {
+          const paid = c.parcelas.filter((p) => p.status === 'paid').length;
+          const pend = c.parcelas.filter((p) => p.status !== 'paid');
+          const next = pend[0] ? dueLabel(pend[0].venc) : null;
+          const isOpen = state.openCarnes.has(c.id);
+          return `
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
+              <button type="button" data-cn-action="open" data-id="${c.id}" aria-expanded="${isOpen}" class="w-full p-4 text-left space-y-2">
+                <span class="flex items-start justify-between gap-2">
+                  <span class="min-w-0">
+                    <span class="block text-sm font-extrabold truncate">${escapeHtml(c.cliente)}</span>
+                    <span class="block text-xs ${next && next.late ? 'font-bold text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}">${next ? next.text : 'Carnê quitado'}</span>
+                  </span>
+                  <span class="text-right shrink-0">
+                    <span class="block text-sm font-extrabold tabular-nums">${pend.length ? formatBRL(sumValues(pend)) : '✓'}</span>
+                    <span class="block text-xs text-slate-500 dark:text-slate-400">${paid} de ${c.parcelas.length} pagas</span>
+                  </span>
+                </span>
+                <span class="block h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><span class="block h-full bg-emerald-600 dark:bg-emerald-500" style="width:${(paid / c.parcelas.length) * 100}%"></span></span>
+              </button>
+              ${isOpen ? `
+              <div class="px-4 pb-4 space-y-3">
+                <ul class="divide-y divide-slate-100 dark:divide-slate-800 border-y border-slate-100 dark:border-slate-800">
+                  ${c.parcelas.map((p) => {
+                    const isPaid = p.status === 'paid';
+                    const isLate = !isPaid && daysUntil(p.venc) < 0;
+                    return `
+                    <li class="py-2 flex items-center gap-2">
+                      <button type="button" data-cn-action="toggle" data-id="${c.id}" data-n="${p.n}" class="w-[84px] shrink-0 py-1.5 rounded-lg text-[11px] font-bold ${isPaid ? 'bg-emerald-600 text-white' : isLate ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}">${isPaid ? '✓ Pago' : isLate ? 'Atrasada' : 'A receber'}</button>
+                      <span class="flex-1 min-w-0">
+                        <span class="block text-sm font-bold tabular-nums">${formatBRL(p.valorFloat)}</span>
+                        <span class="block text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">${p.n}/${c.parcelas.length} · ${formatDateBR(p.venc)}</span>
+                      </span>
+                      <button type="button" data-cn-action="qr" data-id="${c.id}" data-n="${p.n}" class="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">QR</button>
+                      <button type="button" data-cn-action="zap" data-id="${c.id}" data-n="${p.n}" class="px-3 py-2 rounded-lg bg-green-600 text-white text-xs font-bold ${isPaid ? 'invisible' : ''}">Cobrar</button>
+                    </li>`;
+                  }).join('')}
+                </ul>
+                <div class="flex items-center gap-2">
+                  <button type="button" data-cn-action="print" data-id="${c.id}" class="flex-1 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-bold">Imprimir carnê</button>
+                  <button type="button" data-cn-action="share" data-id="${c.id}" class="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">Enviar imagem</button>
+                  <button type="button" data-cn-action="del" data-id="${c.id}" aria-label="Excluir carnê" class="px-3 py-2 rounded-xl text-rose-500 text-xs font-bold">✕</button>
+                </div>
+              </div>` : ''}
+            </div>`;
         }).join('');
       }
 
+      function setHistTab(tab) {
+        state.histTab = tab;
+        ['pixlog', 'bills', 'carnes'].forEach((t) => document.getElementById(`hist-panel-${t}`).classList.toggle('hidden', t !== tab));
+        document.querySelectorAll('.hist-tab-btn').forEach((x) => {
+          x.className = x.dataset.histTab === tab
+            ? 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+            : 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400';
+        });
+      }
+
+      /** Guarda em Contas. O mesmo código não entra duas vezes: só atualiza o apelido. */
+      function saveToBills(res, nickname) {
+        const existing = state.history.find((i) => i.copyClean === res.copyClean);
+        if (existing) existing.nickname = nickname;
+        else state.history.unshift({ id: 'pf_' + Date.now(), createdAt: Date.now(), status: 'pending', nickname, ...res });
+        saveJSON(KEYS.HISTORY, state.history);
+        renderHistory();
+        showToast(existing ? 'Esta conta já estava salva: apelido atualizado.' : 'Salvo em Contas!', existing ? 'info' : 'success');
+      }
+
+      function pendingAlerts() {
+        const pend = state.history.filter((i) => i.status === 'pending' && i.dueDate).map((i) => dueLabel(i.dueDate));
+        return { late: pend.filter((d) => d.late).length, soon: pend.filter((d) => d.soon).length };
+      }
+
+      function alertText({ late, soon }) {
+        return [
+          late ? `${late} conta${late > 1 ? 's' : ''} vencida${late > 1 ? 's' : ''}` : '',
+          soon ? `${soon} vencendo em até 3 dias` : ''
+        ].filter(Boolean).join(' e ');
+      }
+
       function renderHistory() {
+        const alerts = pendingAlerts();
+        const alertEl = document.getElementById('bills-alert');
+        alertEl.textContent = alertText(alerts);
+        alertEl.className = `${alerts.late || alerts.soon ? '' : 'hidden '}p-3 rounded-xl text-sm font-bold ${alerts.late
+          ? 'bg-rose-50 text-rose-800 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-900'
+          : 'bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-900'}`;
+
         const pending = state.history.filter(i => i.status === 'pending');
         const paid = state.history.filter(i => i.status === 'paid');
         document.getElementById('hist-total-pending').textContent = formatBRL(pending.reduce((a, i) => a + (Number(i.amount) || 0), 0));
@@ -2049,6 +3640,8 @@
         }
         list.innerHTML = filtered.map(item => {
           const isPaid = item.status === 'paid';
+          const due = item.dueDate && !isPaid ? dueLabel(item.dueDate) : null;
+          const canOpen = item.type !== 'other';
           return `
             <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm ${isPaid ? 'opacity-75' : ''}">
               <div class="flex items-start justify-between gap-2">
@@ -2057,11 +3650,13 @@
                   <span class="text-[11px] text-slate-400 ml-1">${formatDateTimeBR(item.createdAt)}</span>
                   <p class="text-sm font-bold mt-1">${escapeHtml(item.nickname || item.title)}</p>
                   <p class="text-xs text-slate-500">${escapeHtml(item.title)}</p>
+                  ${due ? `<p class="text-xs mt-0.5 ${due.late ? 'font-bold text-rose-600 dark:text-rose-400' : due.soon ? 'font-bold text-amber-700 dark:text-amber-400' : 'text-slate-500'}">${due.text}</p>` : ''}
                 </div>
                 <p class="text-base font-extrabold tabular-nums ${isPaid ? 'line-through text-slate-400' : ''}">${item.amount ? formatBRL(item.amount) : '—'}</p>
               </div>
               <div class="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
                 <button type="button" data-action="copy" data-id="${item.id}" class="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Copiar</button>
+                ${canOpen ? `<button type="button" data-action="open" data-id="${item.id}" class="flex-1 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-bold">${item.type === 'boleto' || item.type === 'conta' ? 'Cód. barras' : 'Ver QR'}</button>` : ''}
                 <button type="button" data-action="toggle-status" data-id="${item.id}" class="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">${isPaid ? 'Pendente' : 'Marcar Pago'}</button>
                 <button type="button" data-action="delete" data-id="${item.id}" class="px-3 py-2 rounded-xl text-rose-500 text-xs font-bold">✕</button>
               </div>
@@ -2109,21 +3704,16 @@
 
       function exportBackupJSON() {
         const data = {
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           profiles: state.profiles,
           presets: state.presets,
           pixLog: state.pixLog,
-          history: state.history
+          history: state.history,
+          carnes: state.carnes
         };
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `backup-pagafacil-${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast('Backup JSON exportado!', 'success');
+        const name = `backup-pagafacil-${toIsoDate(new Date())}.json`;
+        deliverFiles([new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' })], 'Backup PagaFácil', 'Backup do PagaFácil PIX', false);
       }
 
       /* =====================================================================
@@ -2143,11 +3733,121 @@
         document.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => switchView(b.dataset.nav));
 
         document.getElementById('pix-tipo-chave').onchange = () => { updatePixKeyPlaceholder(); validateKeyUI(); saveStoreData(); };
-        document.getElementById('pix-chave').oninput = () => { validateKeyUI(); saveStoreData(); };
+        document.getElementById('pix-chave').oninput = (e) => {
+          // Código inteiro colado no campo da chave: leva para o lugar certo e devolve a chave salva
+          if (e.target.value.length > 60 && isPixText(e.target.value)) {
+            const code = e.target.value;
+            let saved = null;
+            try { saved = JSON.parse(localStorage.getItem(KEYS.STORE) || 'null'); } catch {}
+            e.target.value = saved && !isPixText(saved.chave) ? saved.chave || '' : '';
+            validateKeyUI();
+            receivePastedCode(code);
+            return;
+          }
+          validateKeyUI(); saveStoreData();
+        };
         ['pix-nome', 'pix-cidade'].forEach(id => document.getElementById(id).onchange = saveStoreData);
         document.getElementById('btn-clear-pix-valor').onclick = () => { const i = document.getElementById('pix-valor'); i.value = ''; i.focus(); };
-        document.getElementById('btn-gerar-pix').onclick = () => gerarPixBalcao(true);
-        document.getElementById('pix-valor').onkeydown = (e) => { if (e.key === 'Enter') gerarPixBalcao(true); };
+        document.getElementById('btn-gerar-pix').onclick = gerarPixBalcao;
+        document.getElementById('pix-valor').onkeydown = (e) => { if (e.key === 'Enter') gerarPixBalcao(); };
+
+        // Colar código do banco
+        document.querySelectorAll('.pix-mode-btn').forEach((b) => { b.onclick = () => setPixMode(b.dataset.pixMode); });
+        const emvInput = document.getElementById('emv-input');
+        emvInput.oninput = previewEmv;
+        emvInput.onpaste = () => setTimeout(() => {
+          const res = previewEmv();
+          if (res && res.type === 'pix' && res.isDvValid) gerarDoCodigo();
+        }, 0);
+        document.getElementById('btn-emv-paste').onclick = async () => {
+          try {
+            const txt = await readClipboardText();
+            if (txt && txt.trim()) receivePastedCode(txt);
+            else showToast('Não há texto copiado.', 'warning');
+          } catch {
+            emvInput.focus();
+            showToast('Toque e segure na caixa e escolha Colar.', 'info');
+          }
+        };
+        document.getElementById('btn-emv-clear').onclick = () => {
+          ['emv-input', 'emv-valor', 'emv-titulo'].forEach((id) => { document.getElementById(id).value = ''; });
+          previewEmv();
+          emvInput.focus();
+        };
+        document.getElementById('btn-emv-go').onclick = gerarDoCodigo;
+        document.getElementById('emv-valor').onkeydown = (e) => { if (e.key === 'Enter') gerarDoCodigo(); };
+        document.getElementById('btn-emv-save').onclick = () => {
+          const res = state.emvResult;
+          if (res) saveToBills(res, document.getElementById('emv-titulo').value.trim() || res.defaultNickname);
+        };
+
+        // Ctrl+V em qualquer lugar: imagem vai para o leitor, texto vai para o gerador
+        window.addEventListener('paste', (e) => {
+          const file = Array.from((e.clipboardData && e.clipboardData.items) || []).find((i) => i.type.startsWith('image/'));
+          if (file) {
+            const blob = file.getAsFile();
+            if (blob) {
+              e.preventDefault();
+              switchView('scanner');
+              loadImageIntoEditor(blob);
+            }
+            return;
+          }
+          if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName || '')) return;
+          const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+          if (text.trim()) { e.preventDefault(); receivePastedCode(text); }
+        });
+
+        // Dividir a conta e carnê
+        document.querySelectorAll('[data-close-modal]').forEach((b) => { b.onclick = () => closeModal(b.dataset.closeModal); });
+        document.querySelectorAll('[data-step]').forEach((b) => {
+          b.onclick = () => {
+            const el = document.getElementById(b.dataset.step);
+            const n = readStepper(b.dataset.step) + Number(b.dataset.delta);
+            el.value = Math.max(Number(el.dataset.min), Math.min(Number(el.dataset.max), n));
+            el.oninput();
+          };
+        });
+        ['split-total', 'split-people'].forEach((id) => { document.getElementById(id).oninput = previewSplit; });
+        document.getElementById('split-tip').onchange = previewSplit;
+        document.getElementById('btn-open-split').onclick = () => {
+          document.getElementById('split-total').value = document.getElementById('pix-valor').value;
+          previewSplit();
+          openModal('split-modal');
+        };
+        document.getElementById('btn-split-go').onclick = gerarDivisao;
+        ['carne-total', 'carne-parcelas', 'carne-venc'].forEach((id) => { document.getElementById(id).oninput = previewCarne; });
+        document.getElementById('btn-open-carne').onclick = openCarneModal;
+        document.getElementById('btn-new-carne').onclick = openCarneModal;
+        document.getElementById('btn-carne-go').onclick = criarCarne;
+        document.getElementById('carnes-list').onclick = async (e) => {
+          const btn = e.target.closest('[data-cn-action]');
+          if (!btn) return;
+          const carne = state.carnes.find((c) => c.id === btn.dataset.id);
+          if (!carne) return;
+          const parc = carne.parcelas.find((p) => p.n === Number(btn.dataset.n));
+          const action = btn.dataset.cnAction;
+          if (action === 'open') {
+            if (!state.openCarnes.delete(carne.id)) state.openCarnes.add(carne.id);
+            renderCarnes();
+          } else if (action === 'toggle') {
+            setPaid({ kind: 'carne', id: carne.id, n: parc.n }, parc.status !== 'paid');
+          } else if (action === 'qr') {
+            openKiosk([{ ...parc, nome: carne.nome, cidade: carne.cidade, isPix: true, crcOk: true, ref: { kind: 'carne', id: carne.id, n: parc.n } }]);
+          } else if (action === 'zap') cobrarParcela(carne, parc);
+          else if (action === 'print') imprimirCarne(carne);
+          else if (action === 'share') compartilharCarne(carne);
+          else if (action === 'del' && await showConfirm('Excluir carnê?', `O carnê de ${carne.cliente} e as marcações de pagamento serão apagados.`)) {
+            state.carnes = state.carnes.filter((c) => c.id !== carne.id);
+            saveJSON(KEYS.CARNES, state.carnes);
+            renderCarnes();
+            renderPixLog();
+          }
+        };
+        document.getElementById('btn-fechamento-zap').onclick = enviarFechamento;
+        document.getElementById('btn-export-csv').onclick = exportarPlanilha;
+        document.getElementById('res-barcode-wrapper').onclick = () => openBarcodeModal(state.currentResult);
+        document.getElementById('btn-barcode-close').onclick = () => { closeModal('barcode-modal'); releaseScreen(); };
 
         document.querySelectorAll('.quick-val-btn').forEach(b => {
           b.onclick = () => {
@@ -2209,7 +3909,7 @@
             if (p) {
               document.getElementById('pix-valor').value = p.value.toFixed(2).replace('.', ',');
               document.getElementById('pix-txid').value = p.label;
-              gerarPixBalcao(true);
+              gerarPixBalcao();
             }
           }
           const delBtn = e.target.closest('[data-del-preset]');
@@ -2229,8 +3929,11 @@
         document.getElementById('btn-whatsapp-pix').onclick = enviarWhatsAppPix;
         document.getElementById('btn-imprimir-qr').onclick = imprimirQRBalcao;
         document.getElementById('btn-compartilhar-qr').onclick = compartilharPlaquinhaPNG;
-        document.getElementById('btn-open-kiosk').onclick = openKioskMode;
+        document.getElementById('btn-open-kiosk').onclick = () => openKiosk([state.generatedPix]);
         document.getElementById('btn-kiosk-close').onclick = closeKioskMode;
+        document.getElementById('btn-kiosk-prev').onclick = () => { state.kiosk.idx--; renderKiosk(); };
+        document.getElementById('btn-kiosk-next').onclick = () => { state.kiosk.idx++; renderKiosk(); };
+        document.getElementById('btn-kiosk-paid').onclick = toggleKioskPaid;
         document.getElementById('btn-kiosk-rotate').onclick = () => {
           state.kioskRotated = !state.kioskRotated;
           document.getElementById('kiosk-content').classList.toggle('rotate-180-smooth', state.kioskRotated);
@@ -2297,6 +4000,24 @@
         document.getElementById('btn-scan-canvas').onclick = () => runScanFromEditor(false);
         document.getElementById('btn-clear-result').onclick = () => document.getElementById('result-card').classList.add('hidden');
         document.getElementById('btn-analyze-manual').onclick = () => handleSuccessfulDecode(document.getElementById('manual-code-input').value);
+
+        const resultAsQr = () => {
+          const r = state.currentResult;
+          return {
+            payload: r.copyClean, nome: r.title, cidade: r.city || '', valorFloat: r.amount || 0, txid: r.txid || '',
+            isPix: true, crcOk: r.isDvValid, bankValue: Boolean(r.pixUrl), ref: null
+          };
+        };
+        document.getElementById('btn-show-res-qr').onclick = () => {
+          if (!state.currentResult || state.currentResult.type !== 'pix') return;
+          state.generatedPix = resultAsQr();
+          switchView('pix');
+          showResultPanel();
+        };
+        document.getElementById('btn-res-qr-kiosk').onclick = () => {
+          if (!state.currentResult || state.currentResult.type !== 'pix') return;
+          openKiosk([resultAsQr()]);
+        };
         document.getElementById('btn-copy-primary').onclick = async () => {
           if (state.currentResult && await copyToClipboard(state.currentResult.copyClean)) showToast('Copiado!', 'success');
         };
@@ -2306,42 +4027,29 @@
         document.getElementById('btn-save-history').onclick = () => {
           if (!state.currentResult) return;
           const nick = document.getElementById('res-nickname-input').value.trim() || state.currentResult.defaultNickname;
-          state.history.unshift({ id: 'pf_' + Date.now(), createdAt: Date.now(), status: 'pending', nickname: nick, ...state.currentResult });
-          localStorage.setItem(KEYS.HISTORY, JSON.stringify(state.history));
-          renderHistory();
-          showToast('Salvo no histórico!', 'success');
+          saveToBills(state.currentResult, nick);
         };
 
-        document.querySelectorAll('.hist-tab-btn').forEach(b => {
-          b.onclick = () => {
-            state.histTab = b.dataset.histTab;
-            document.getElementById('hist-panel-pixlog').classList.toggle('hidden', state.histTab !== 'pixlog');
-            document.getElementById('hist-panel-bills').classList.toggle('hidden', state.histTab !== 'bills');
-            document.querySelectorAll('.hist-tab-btn').forEach(x => {
-              const a = x.dataset.histTab === state.histTab;
-              x.className = a
-                ? 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                : 'hist-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-400';
-            });
-          };
-        });
+        document.querySelectorAll('.hist-tab-btn').forEach(b => { b.onclick = () => setHistTab(b.dataset.histTab); });
 
         document.getElementById('pixlog-list').onclick = async (e) => {
+          if (e.target.closest('[data-px-more]')) {
+            state.pixLogShown += PIXLOG_PAGE;
+            renderPixLog();
+            return;
+          }
           const btn = e.target.closest('[data-px-action]');
           if (!btn) return;
           const item = state.pixLog.find(x => x.id === btn.dataset.id);
           if (!item) return;
           if (btn.dataset.pxAction === 'toggle') {
-            item.status = item.status === 'paid' ? 'pending' : 'paid';
-            localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog));
-            renderPixLog();
-            if (item.status === 'paid') playBeep(1100, 0.12);
+            setPaid({ kind: 'log', id: item.id }, item.status !== 'paid');
           } else if (btn.dataset.pxAction === 'copy') {
             if (await copyToClipboard(item.payload)) showToast('PIX copiado!', 'success');
           } else if (btn.dataset.pxAction === 'reopen') {
-            state.generatedPix = { ...item };
-            renderGeneratedPixPanel();
+            state.generatedPix = { ...item, isPix: true, crcOk: true, ref: { kind: 'log', id: item.id } };
             switchView('pix');
+            showResultPanel();
           } else if (btn.dataset.pxAction === 'del') {
             state.pixLog = state.pixLog.filter(x => x.id !== item.id);
             localStorage.setItem(KEYS.PIXLOG, JSON.stringify(state.pixLog));
@@ -2372,7 +4080,8 @@
           if (!btn) return;
           const item = state.history.find(x => x.id === btn.dataset.id);
           if (!item) return;
-          if (btn.dataset.action === 'copy') { if (await copyToClipboard(item.copyClean)) showToast('Copiado!', 'success'); }
+          if (btn.dataset.action === 'open') { switchView('scanner'); handleSuccessfulDecode(item.copyClean); }
+          else if (btn.dataset.action === 'copy') { if (await copyToClipboard(item.copyClean)) showToast('Copiado!', 'success'); }
           else if (btn.dataset.action === 'toggle-status') {
             item.status = item.status === 'paid' ? 'pending' : 'paid';
             localStorage.setItem(KEYS.HISTORY, JSON.stringify(state.history));
@@ -2403,7 +4112,8 @@
               if (Array.isArray(d.presets)) { state.presets = d.presets; localStorage.setItem(KEYS.PRESETS, JSON.stringify(d.presets)); }
               if (Array.isArray(d.pixLog)) { state.pixLog = d.pixLog; localStorage.setItem(KEYS.PIXLOG, JSON.stringify(d.pixLog)); }
               if (Array.isArray(d.history)) { state.history = d.history; localStorage.setItem(KEYS.HISTORY, JSON.stringify(d.history)); }
-              renderProfiles(); renderPresets(); renderPixLog(); renderHistory();
+              if (Array.isArray(d.carnes)) { state.carnes = d.carnes; saveJSON(KEYS.CARNES, d.carnes); }
+              renderProfiles(); renderPresets(); renderPixLog(); renderHistory(); renderCarnes();
               showToast('Backup restaurado com sucesso!', 'success');
             } catch { showToast('Arquivo de backup inválido.', 'error'); }
           };
@@ -2420,9 +4130,16 @@
         renderPresets();
         renderPixLog();
         renderHistory();
+        renderCarnes();
+        document.getElementById('btn-pix-mode-key').innerHTML = '<i data-lucide="key-round" class="w-4 h-4 shrink-0"></i> <span><span class="hidden sm:inline">Cobrar com minha chave</span><span class="sm:hidden">Minha chave</span></span>';
+        document.getElementById('btn-pix-mode-emv').innerHTML = '<i data-lucide="clipboard-paste" class="w-4 h-4 shrink-0"></i> <span>Colar código<span class="hidden sm:inline"> do banco</span></span>';
+        setPixMode('key');
         switchView('pix');
-        if (window.lucide) lucide.createIcons();
+        refreshIcons();
+        const alerts = pendingAlerts();
+        if (alerts.late || alerts.soon) showToast(`Contas a pagar: ${alertText(alerts)}`, 'warning');
       });
+      window.addEventListener('load', refreshIcons);
     })();
   </script>
 </body>
