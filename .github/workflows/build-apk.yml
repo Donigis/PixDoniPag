@@ -31,7 +31,6 @@ jobs:
           curl -fsSL "https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" -o www/vendor/lucide.min.js
           curl -fsSL "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" -o www/vendor/jsQR.min.js
           curl -fsSL "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" -o www/vendor/html5-qrcode.min.js
-          curl -fsSL "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" -o www/vendor/qrcode.min.js
 
       - name: Instalar dependências do Capacitor
         run: npm install
